@@ -7,25 +7,58 @@ import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/theme.dart';
+import '../../data/media_server_address.dart';
+import '../../data/network_layer.dart';
+import '../../data/token_store.dart';
 import '../../domain/camera.dart';
+import 'low_delay_video.dart';
 
 // How a screen shows a camera's live picture without knowing which kind of stream it is.
 //
 // A phone camera app (IP Webcam) can serve only ONE kind of stream at a time: while the media server holds its H.264 /
 // RTSP connection (/h264.sdp, which the intrusion-detection worker needs), the phone's MJPEG /video stops delivering
 // pictures, and the other way round. So:
-//   - a camera saved with an RTSP path (/h264.sdp) is played from the media server (HLS, `playbackUrl`). The media
-//     server keeps ONE connection to the phone and serves every screen and the worker from it;
+//   - a camera saved with an RTSP path (/h264.sdp) is played from the media server, with little delay (WebRTC, see
+//     low_delay_video.dart) and with the delayed player (HLS, `playbackUrl`) as the backup. The media server keeps ONE
+//     connection to the phone and serves every screen and the worker from it;
 //   - a camera saved with /video is played directly (MJPEG, low delay);
 //   - other cameras use the media server's address when there is one.
-class LiveVideo extends StatelessWidget {
-  const LiveVideo({super.key, required this.camera});
+class LiveVideo extends StatefulWidget {
+  const LiveVideo({super.key, required this.camera, this.previewUrl = ''});
   final Camera camera;
+  final String previewUrl; // while an incident is on: our server's picture with the people boxed
+
+  @override
+  State<LiveVideo> createState() => _LiveVideoState();
+}
+
+class _LiveVideoState extends State<LiveVideo> {
+  bool _useBackup = false; // the low-delay player cannot work here: the delayed one (HLS) takes over
+
+  @override
+  void didUpdateWidget(LiveVideo old) {
+    super.didUpdateWidget(old);
+    if (old.camera.playbackUrl != widget.camera.playbackUrl) _useBackup = false;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final camera = widget.camera;
+    final previewUrl = widget.previewUrl;
+    if (previewUrl.isNotEmpty) {
+      return _MjpegView(key: ValueKey(previewUrl), uri: Uri.parse(previewUrl), username: '', password: '', bearerToken: TokenStore.token);
+    }
     final hls = camera.playbackUrl.isNotEmpty && (camera.usesRtspPath || camera.source != CameraSource.mobileApp);
-    if (hls) return _HlsView(url: camera.playbackUrl);
+    if (hls) {
+      final server = NetworkLayer.instance.serverUrl;
+      final lowDelay = MediaServerAddress.lowDelay(camera.playbackUrl, server);
+      if (!_useBackup && lowDelay != null) {
+        return LowDelayVideo(key: ValueKey(lowDelay), url: lowDelay, onUnusable: () {
+          if (mounted) setState(() => _useBackup = true);
+        });
+      }
+      return _HlsView(url: MediaServerAddress.reachable(camera.playbackUrl, server)?.toString() ?? camera.playbackUrl);
+    }
     final uri = Uri.tryParse(camera.streamUrl);
     if (camera.source == CameraSource.mobileApp && uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
       return _MjpegView(uri: uri, username: camera.username, password: camera.password);
@@ -43,11 +76,20 @@ class _Message extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         color: context.colors.videoBase,
         alignment: Alignment.center,
-        padding: const EdgeInsets.all(16),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (busy) const Padding(padding: EdgeInsets.only(bottom: 10), child: CircularProgressIndicator(color: Colors.white54)),
-          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
-        ]),
+        padding: const EdgeInsets.all(8),
+        // shrinks to fit a small camera tile instead of overflowing it
+        child: LayoutBuilder(
+          builder: (context, box) => FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: box.maxWidth,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (busy) const Padding(padding: EdgeInsets.only(bottom: 10), child: CircularProgressIndicator(color: Colors.white54)),
+                Text(text, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+              ]),
+            ),
+          ),
+        ),
       );
 }
 
@@ -109,7 +151,8 @@ class _HlsViewState extends State<_HlsView> {
 
 // ---- MJPEG straight from the phone camera: a never-ending HTTP reply of JPEG pictures, one after the other
 class _MjpegView extends StatefulWidget {
-  const _MjpegView({required this.uri, required this.username, required this.password});
+  const _MjpegView({super.key, required this.uri, required this.username, required this.password, this.bearerToken});
+  final String? bearerToken;
   final Uri uri;
   final String username;
   final String password;
@@ -142,7 +185,9 @@ class _MjpegViewState extends State<_MjpegView> {
       try {
         _client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
         final request = await _client!.getUrl(widget.uri);
-        if (widget.username.isNotEmpty) {
+        if (widget.bearerToken != null) {
+          request.headers.set('Authorization', 'Bearer ${widget.bearerToken}');
+        } else if (widget.username.isNotEmpty) {
           request.headers.set('Authorization', 'Basic ${base64.encode(utf8.encode('${widget.username}:${widget.password}'))}');
         }
         final response = await request.close();

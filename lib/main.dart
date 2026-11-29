@@ -8,6 +8,8 @@ import 'data/local_settings.dart';
 import 'data/token_store.dart';
 import 'domain/errors.dart';
 import 'presentation/auth/sign_in_screen.dart';
+import 'presentation/auth/splash_and_welcome.dart';
+import 'presentation/incidents/incident_alarm.dart';
 import 'presentation/onboarding/onboarding_screen.dart';
 import 'presentation/session.dart';
 import 'presentation/shell/main_shell.dart';
@@ -61,6 +63,8 @@ class _AeroSentryAppState extends State<AeroSentryApp> {
         theme: AppTheme.light(),
         darkTheme: AppTheme.dark(),
         themeMode: AeroSentryApp.mode,
+        navigatorKey: IncidentAlarm.navigator,
+        builder: (context, child) => AlarmOverlay(child: child!),
         home: const RootGate(),
       );
 }
@@ -118,26 +122,18 @@ class _RootGateState extends State<RootGate> {
 
   @override
   Widget build(BuildContext context) {
-    if (_splash) return const _Splash();
+    if (_splash) return const SplashScreen();
     final user = Session.user;
     if (user == null) return const SignInScreen();
+    final welcome = Session.welcome;
+    if (welcome != null) {
+      return WelcomeScreen(kind: welcome, name: user.name, onContinue: () {
+        Session.welcome = null;
+        rebuild();
+      });
+    }
     if (Session.property == null) return user.isAdmin ? const OnboardingScreen() : const GuardWaitingScreen();
     // A different property starts the main screens fresh.
     return MainShell(key: ValueKey(Session.property!.id));
   }
-}
-
-class _Splash extends StatelessWidget {
-  const _Splash();
-
-  @override
-  Widget build(BuildContext context) => const Scaffold(
-        body: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            AppLogo(size: 110),
-            SizedBox(height: 18),
-            Text('Aerosentry', style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold)),
-          ]),
-        ),
-      );
 }

@@ -90,7 +90,7 @@ class _SignInScreenState extends State<SignInScreen> {
           padding: const EdgeInsets.all(AppTheme.screenPadding),
           children: [
             const SizedBox(height: 24),
-            const AppLogo(size: 96),
+            const AppLogo(size: 110),
             const SizedBox(height: 16),
             const Center(child: Text('Aerosentry', style: TextStyle(fontSize: 32, fontWeight: FontWeight.bold))),
             const SizedBox(height: 6),
@@ -183,24 +183,4 @@ class _SignInScreenState extends State<SignInScreen> {
       ]),
     );
   }
-}
-
-// The app's logo: a shield with a drone-like cross, drawn with icons so no image file is needed.
-class AppLogo extends StatelessWidget {
-  const AppLogo({super.key, this.size = 80});
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => Center(
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: const Color(0xFF0F1A33),
-            borderRadius: BorderRadius.circular(size * 0.26),
-            border: Border.all(color: const Color(0xFF3A5BA8), width: 2),
-          ),
-          child: Icon(Icons.shield_outlined, size: size * 0.6, color: const Color(0xFF5AC8FA)),
-        ),
-      );
 }

@@ -4,10 +4,11 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../domain/camera.dart';
 import '../../domain/perimeter.dart';
+import '../settings/response_screen.dart';
 import 'grid_screens.dart';
 import 'wall_screens.dart';
 
-// The Perimeter tab (admins): walls and laser grids.
+// The Perimeter tab (admins): walls, laser grids and the automatic response.
 class PerimeterScreen extends StatelessWidget {
   const PerimeterScreen({super.key, required this.walls, required this.grids, required this.cameras, required this.loaded, required this.onReload});
   final List<Wall> walls;
@@ -16,60 +17,63 @@ class PerimeterScreen extends StatelessWidget {
   final bool loaded;
   final Future<void> Function() onReload;
 
+  Future<void> _push(BuildContext context, Widget screen) async {
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => screen));
+    await onReload();
+  }
+
+  void _addWall(BuildContext context) => _push(context, CreateWallScreen(cameras: cameras, existing: walls));
+  void _addGrid(BuildContext context) => _push(context, AddGridScreen(suggestedName: 'Laser Grid ${grids.length + 1}'));
+
   @override
   Widget build(BuildContext context) {
-    String cameraName(String? id) => cameras.where((c) => c.id == id).firstOrNull?.name ?? 'No camera';
+    final watching = walls.isNotEmpty && walls.every((w) => w.detectionEnabled);
     return Scaffold(
-      appBar: AppBar(title: const Text('Perimeter')),
+      appBar: AppBar(title: const Text('Perimeter'), actions: [
+        PopupMenuButton<String>(
+          key: const Key('perimeter-add'),
+          onSelected: (v) => v == 'wall' ? _addWall(context) : _addGrid(context),
+          itemBuilder: (_) => const [PopupMenuItem(value: 'wall', child: Text('Add Wall')), PopupMenuItem(value: 'grid', child: Text('Add Laser Grid'))],
+          child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('Add', style: TextStyle(color: context.accent, fontSize: 16))),
+        ),
+      ]),
       body: ScreenBody(onRefresh: onReload, children: [
         const SectionHeader('Walls'),
-        if (loaded && walls.isEmpty) const EmptyCard(title: 'No walls yet', message: 'Create a wall to start protecting a perimeter.'),
-        if (walls.isNotEmpty)
+        if (walls.isEmpty)
+          const EmptyCard(title: 'No walls configured', message: 'Add a wall to start protecting a perimeter.')
+        else
           FormCard(children: [
             for (final w in walls)
-              InkWell(
-                key: Key('wall-${w.name}'),
-                onTap: () async {
-                  await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => WallDetailScreen(wallId: w.id)));
-                  await onReload();
-                },
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Row(children: [
-                    Container(width: 52, height: 38, decoration: BoxDecoration(color: context.colors.videoBase, borderRadius: BorderRadius.circular(6)), child: const Icon(Icons.apartment, color: Colors.white38)),
-                    const SizedBox(width: 12),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(w.name, style: const TextStyle(fontSize: 16)),
-                      Text('${cameraName(w.cameraId)} · ${w.cells.length} cells', style: TextStyle(fontSize: 13, color: context.colors.secondaryText)),
-                    ])),
-                    Container(width: 8, height: 8, margin: const EdgeInsets.only(right: 6), decoration: BoxDecoration(color: w.isMapped ? context.colors.success : context.colors.warning, shape: BoxShape.circle)),
-                    Text(w.statusText, style: TextStyle(color: w.isMapped ? context.colors.success : context.colors.warning)),
-                    Icon(Icons.chevron_right, color: context.colors.secondaryText),
-                  ]),
-                ),
+              WallRow(wall: w, cameraName: cameras.where((c) => c.id == w.cameraId).firstOrNull?.name, onTap: () => _push(context, WallDetailScreen(wallId: w.id))),
+          ]),
+        const FootnoteText('Each wall has its own camera, calibration, laser grid and cell links. Tap a wall to view or edit it.'),
+        const SectionHeader('Laser grids'),
+        if (grids.isEmpty)
+          const EmptyCard(title: 'No laser grids', message: 'Add the laser grid installed on your walls.')
+        else
+          FormCard(children: [
+            for (final g in grids)
+              TwoLineRow(
+                key: Key('grid-${g.name}'),
+                title: g.name,
+                subtitle: '${g.sizeText} · ${walls.where((w) => w.laserGridId == g.id).length} walls',
+                chevron: true,
+                onTap: () => _push(context, AddGridScreen(suggestedName: g.name, editing: g, usedBy: [for (final w in walls) if (w.laserGridId == g.id) w.name])),
               ),
           ]),
-        const FootnoteText('Pick a wall to mark or edit its cells, or link it to a laser grid. Or create a new wall.'),
-        PrimaryButton(
-          title: 'Create Wall',
-          onPressed: () async {
-            await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => CreateWallScreen(cameras: cameras, existing: walls)));
-            await onReload();
-          },
-        ),
-        const SectionHeader('Laser grids'),
-        if (loaded && grids.isEmpty) const EmptyCard(title: 'No laser grids yet', message: 'Add the grid of laser squares the drone follows.'),
-        if (grids.isNotEmpty)
-          FormCard(children: [
-            for (final g in grids) ValueRow(title: g.name, value: g.sizeText, chevron: false),
-          ]),
-        SecondaryButton(
-          title: 'Add Laser Grid',
-          onPressed: () async {
-            await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => AddGridScreen(suggestedName: 'Laser Grid ${grids.length + 1}')));
-            await onReload();
-          },
-        ),
+        const FootnoteText('A laser grid can serve one or several walls. Tap a grid to edit or delete it.'),
+        const SectionHeader('Response'),
+        FormCard(children: [
+          ValueRow(
+            title: 'Automatic response',
+            value: watching ? 'Activated' : 'Not activated',
+            valueColor: watching ? context.colors.success : context.colors.warning,
+            showDot: true,
+            onTap: () => _push(context, const AutomaticResponseScreen()),
+          ),
+        ]),
+        PrimaryButton(title: 'Add Wall', onPressed: () => _addWall(context)),
+        SecondaryButton(title: 'Add Laser Grid', onPressed: () => _addGrid(context)),
       ]),
     );
   }

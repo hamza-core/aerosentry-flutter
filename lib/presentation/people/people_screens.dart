@@ -7,7 +7,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../domain/person.dart';
 import '../session.dart';
-import 'liveness_screen.dart';
+import 'face_capture_screen.dart';
 
 // Authorized people: faces that are NOT treated as intruders. Admin only (faces are biometric data).
 class PeopleScreen extends StatefulWidget {
@@ -54,7 +54,7 @@ class _PeopleScreenState extends State<PeopleScreen> {
               child: Row(children: [
                 Icon(Icons.verified_user_outlined, color: context.accent),
                 const SizedBox(width: 12),
-                const Expanded(child: Text('Not treated as intruders: a person at a wall who is recognised here is marked in the alert, and a guard confirms it. Faces are private: only you can see this list.')),
+                const Expanded(child: Text('Not treated as intruders: a person at a wall who is recognised here is marked in the alert, and a guard confirms it.')),
               ]),
             ),
             ErrorText(_error),
@@ -101,7 +101,7 @@ class _EnrollPersonScreenState extends State<EnrollPersonScreen> {
   late final _until = TextEditingController(text: _dateText(widget.editing?.validUntil));
   late final _note = TextEditingController(text: widget.editing?.note ?? '');
   late PersonCategory _category = widget.editing?.category ?? PersonCategory.resident;
-  Uint8List? _video;
+  List<Uint8List> _faces = const []; // the captured face pictures
   bool _busy = false;
   String? _error;
 
@@ -121,9 +121,11 @@ class _EnrollPersonScreenState extends State<EnrollPersonScreen> {
     super.dispose();
   }
 
-  Future<void> _liveness() async {
-    final video = await Navigator.push<Uint8List>(context, MaterialPageRoute(builder: (_) => const LivenessScreen()));
-    if (video != null && mounted) setState(() { _video = video; _error = null; });
+  Future<void> _capture() async {
+    final property = Session.property!;
+    final faces = await Navigator.push<List<Uint8List>>(
+        context, MaterialPageRoute(builder: (_) => FaceCaptureScreen(check: (jpeg) => Session.container.people.checkFace(jpeg, property))));
+    if (faces != null && mounted) setState(() { _faces = faces; _error = null; });
   }
 
   Future<void> _save() async {
@@ -134,7 +136,7 @@ class _EnrollPersonScreenState extends State<EnrollPersonScreen> {
       if (_isEditing) {
         await service.edit(widget.editing!, form, Session.property!);
       } else {
-        await service.enroll(form, _video, Session.property!);
+        await service.enroll(form, _faces, Session.property!);
       }
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -172,27 +174,27 @@ class _EnrollPersonScreenState extends State<EnrollPersonScreen> {
               LabeledFieldRow(label: 'Note', controller: _note, hint: 'optional', maxLines: 3, fieldKey: const Key('person-note')),
             ]),
             if (!_isEditing) ...[
-              const SectionHeader('Face verification'),
+              const SectionHeader('Face capture'),
               FormCard(children: [
-                if (_video != null)
+                if (_faces.isNotEmpty)
                   ListTile(
                     leading: Icon(Icons.check_circle, color: context.colors.success),
-                    title: Text('Video recorded (${(_video!.length / 1048576).toStringAsFixed(1)} MB)'),
-                    trailing: TextButton(onPressed: _liveness, child: const Text('Retake')),
+                    title: const Text('Face captured'),
+                    trailing: TextButton(onPressed: _capture, child: const Text('Retake')),
                   )
                 else
                   ListTile(
-                    key: const Key('record-liveness'),
-                    leading: Icon(Icons.videocam, color: context.accent),
-                    title: Text('Record liveness video', style: TextStyle(color: context.accent)),
+                    key: const Key('capture-face'),
+                    leading: Icon(Icons.photo_camera, color: context.accent),
+                    title: Text('Capture face', style: TextStyle(color: context.accent)),
                     trailing: Icon(Icons.chevron_right, color: context.colors.secondaryText),
-                    onTap: _liveness,
+                    onTap: _capture,
                   ),
               ]),
-              const FootnoteText('You record a short video (about 16 seconds). The phone tells you what to do: look straight, turn your head left, turn right, tilt it up, then down. The server then picks the sharpest picture of each angle and learns the face from them. Use good light, hold the phone at arm\'s length and keep only one face in view.'),
+              const FootnoteText('One person only. Follow the instructions on the screen and move your head slowly. This does not check that a live person is in front of the camera, so enroll only people who are present and agree. The face pictures are deleted when the person is removed.'),
             ],
             ErrorText(_error),
-            if (_busy && !_isEditing) const FootnoteText('Sending the video and analysing it. This takes a few seconds...'),
+            if (_busy && !_isEditing) const FootnoteText('Saving the face. This takes a few seconds...'),
             PrimaryButton(title: _isEditing ? 'Save Changes' : 'Enroll', loading: _busy, onPressed: _save),
           ]),
         ),
@@ -232,39 +234,53 @@ class _PersonProfileScreenState extends State<PersonProfileScreen> {
     }
   }
 
+  Future<void> _editDetails() async {
+    await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => EnrollPersonScreen(editing: _person)));
+    // read this person again (the list screen reloads when we go back)
+    try {
+      final all = await Session.container.people.people(Session.property!);
+      final fresh = all.where((x) => x.id == _person.id).firstOrNull;
+      if (fresh != null && mounted) setState(() => _person = fresh);
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = _person;
     return Scaffold(
-      appBar: AppBar(title: Text(p.name)),
+      appBar: AppBar(title: const Text('Profile'), actions: [TextButton(onPressed: _editDetails, child: const Text('Edit'))]),
       body: SafeArea(
         child: ScreenBody(children: [
-          Center(child: CircleAvatar(radius: 42, backgroundColor: context.accent.withValues(alpha: 0.15), child: Text(p.initials, style: TextStyle(fontSize: 28, color: context.accent, fontWeight: FontWeight.bold)))),
+          Column(children: [
+            CircleAvatar(radius: 42, backgroundColor: context.accent.withValues(alpha: 0.15), child: Text(p.initials, style: TextStyle(fontSize: 28, color: context.accent, fontWeight: FontWeight.bold))),
+            const SizedBox(height: 8),
+            Text(p.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            Text(p.category.title.toUpperCase(), style: TextStyle(fontSize: 13, color: context.colors.secondaryText)),
+          ]),
+          const SectionHeader('Access'),
           FormCard(children: [
-            ValueRow(title: 'Status', value: !p.isEnabled ? 'Access disabled' : (p.isExpired ? 'Expired' : 'Authorized'), valueColor: p.isAuthorized ? context.colors.success : context.colors.warning, showDot: true, chevron: false),
-            ValueRow(title: 'Category', value: p.category.title, chevron: false),
-            if (p.phone.isNotEmpty) ValueRow(title: 'Phone', value: p.phone, chevron: false),
+            ValueRow(title: 'Status', value: !p.isEnabled ? 'Disabled' : (p.isExpired ? 'Expired' : 'Authorized'), valueColor: p.isAuthorized ? context.colors.success : context.colors.warning, showDot: true, chevron: false),
             ValueRow(title: 'Valid until', value: p.validUntil == null ? 'No expiry' : _EnrollPersonScreenState._dateText(p.validUntil), chevron: false),
             ValueRow(title: 'Enrolled', value: dateTime(p.enrolledAt), chevron: false),
-            if (p.note.isNotEmpty) ValueRow(title: 'Note', value: p.note, chevron: false),
+          ]),
+          const FootnoteText('Recognised by face on every camera at this property.'),
+          const SectionHeader('Contact'),
+          FormCard(children: [
+            ValueRow(title: 'Phone', value: p.phone.isEmpty ? '—' : p.phone, chevron: false),
+            TwoLineRow(title: 'Note', subtitle: p.note.isEmpty ? '—' : p.note),
           ]),
           FormCard(children: [
-            SwitchListTile(key: const Key('access-switch'), title: const Text('Access allowed'), value: p.isEnabled, onChanged: _toggle),
+            InkWell(
+              key: const Key('access-switch'),
+              onTap: () => _toggle(!p.isEnabled),
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14), child: Text(p.isEnabled ? 'Disable access' : 'Enable access', style: TextStyle(fontSize: 16, color: context.accent))),
+            ),
+            InkWell(
+              onTap: _remove,
+              child: Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14), child: Text('Remove person', style: TextStyle(fontSize: 16, color: context.colors.danger))),
+            ),
           ]),
           ErrorText(_error),
-          SecondaryButton(
-            title: 'Edit Details',
-            onPressed: () async {
-              await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => EnrollPersonScreen(editing: p)));
-              // reload this person (the list screen reloads when we go back)
-              try {
-                final all = await Session.container.people.people(Session.property!);
-                final fresh = all.where((x) => x.id == p.id).firstOrNull;
-                if (fresh != null && mounted) setState(() => _person = fresh);
-              } catch (_) {}
-            },
-          ),
-          SecondaryButton(title: 'Remove Person', destructive: true, onPressed: _remove),
         ]),
       ),
     );

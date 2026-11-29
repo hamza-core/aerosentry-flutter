@@ -17,6 +17,10 @@ enum SetupStep {
   final String title;
   final String pendingText;
   final String doneText;
+
+  // Only the drone is optional (the same rule as the web and iOS apps): the server has no drone connection yet.
+  bool get isOptional => this == SetupStep.drone;
+  static List<SetupStep> get required => [for (final s in values) if (!s.isOptional) s];
 }
 
 class SetupStatus {
@@ -39,18 +43,19 @@ class SetupStatus {
 
   String valueText(SetupStep step) {
     if (step == SetupStep.camera && cameraCount > 0) return '$cameraCount configured';
+    if (step == SetupStep.drone) return 'Optional · not connected';
     return isDone(step) ? step.doneText : step.pendingText;
   }
 
-  int get doneCount => SetupStep.values.where(isDone).length;
-  bool get isComplete => doneCount == SetupStep.values.length;
+  int get doneCount => SetupStep.required.where(isDone).length;
+  int get totalCount => SetupStep.required.length;
+  bool get isComplete => doneCount == totalCount;
 
   // What is still missing before the automatic response can be switched on.
   List<String> get missingForResponse =>
-      [for (final s in SetupStep.values) if (s != SetupStep.automaticResponse && s != SetupStep.drone && !isDone(s)) s.title.toLowerCase()];
+      [for (final s in SetupStep.required) if (s != SetupStep.automaticResponse && !isDone(s)) s.title.toLowerCase()];
 
-  // Worked out from the real lists. The drone step counts the DEMO drones on this phone (the server has none yet) and
-  // is not needed to start watching.
+  // Worked out from the real lists. The drone step is never needed: the server has no drone yet.
   static SetupStatus of({required List<Camera> cameras, required List<Wall> walls, required List<LaserGrid> grids, int droneCount = 0}) => SetupStatus(
         cameraCount: cameras.length,
         droneCount: droneCount,

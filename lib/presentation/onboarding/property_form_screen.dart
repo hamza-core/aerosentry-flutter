@@ -7,7 +7,8 @@ import '../session.dart';
 
 // One form for adding AND editing a property. When `editing` is given the form is pre-filled and saves changes.
 class PropertyFormScreen extends StatefulWidget {
-  const PropertyFormScreen({super.key, this.editing, this.title, this.onSaved});
+  const PropertyFormScreen({super.key, this.editing, this.title, this.onSaved, this.canDelete = false});
+  final bool canDelete; // the edit screen offers "Delete Property"; deleting returns 'deleted'
   final Property? editing;
   final String? title;
   final void Function(Property saved)? onSaved;
@@ -57,6 +58,19 @@ class _PropertyFormScreenState extends State<PropertyFormScreen> {
     }
   }
 
+  Future<void> _delete() async {
+    final property = widget.editing!;
+    final ok = await confirm(context, title: 'Delete ${property.name}?', message: 'Its cameras, walls, laser grids and drones will be removed. This cannot be undone.', action: 'Delete', destructive: true);
+    if (!ok) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      await Session.container.properties.delete(property, Session.user!);
+      if (mounted) Navigator.of(context).pop('deleted');
+    } catch (e) {
+      if (mounted) setState(() { _busy = false; _error = e.toString(); });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final editing = widget.editing != null;
@@ -69,7 +83,7 @@ class _PropertyFormScreenState extends State<PropertyFormScreen> {
             LabeledFieldRow(label: 'Name', controller: _name, hint: 'Head Office', fieldKey: const Key('prop-name')),
             LabeledFieldRow(label: 'Address', controller: _address, hint: 'Street, city', fieldKey: const Key('prop-address')),
           ]),
-          const SectionHeader('Location'),
+          SectionHeader(editing ? 'Location' : 'Coordinates'),
           FormCard(children: [
             LabeledFieldRow(
                 label: 'Latitude', controller: _lat, hint: '-90 to 90',
@@ -78,9 +92,10 @@ class _PropertyFormScreenState extends State<PropertyFormScreen> {
                 label: 'Longitude', controller: _lon, hint: '-180 to 180',
                 keyboard: const TextInputType.numberWithOptions(decimal: true, signed: true), fieldKey: const Key('prop-lon')),
           ]),
-          const FootnoteText('The location is used by the drone later. You can read it from any map app: press and hold a spot to see its coordinates.'),
+          const FootnoteText('Coordinates of the property in decimal degrees, for example 24.8607 and 67.0011. There is no map here: a map needs the internet, and this system works without it.'),
           ErrorText(_error),
           PrimaryButton(title: editing ? 'Save Changes' : 'Register and Continue', loading: _busy, onPressed: _save),
+          if (editing && widget.canDelete) DangerButton(title: 'Delete Property', onPressed: _busy ? null : _delete),
         ]),
       ),
     );

@@ -13,7 +13,7 @@ class SectionHeader extends StatelessWidget {
         alignment: Alignment.centerLeft,
         child: Padding(
           padding: const EdgeInsets.only(left: 4, top: 4),
-          child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.colors.secondaryText)),
+          child: Text(text.toUpperCase(), style: TextStyle(fontSize: 13, color: context.colors.secondaryText)),
         ),
       );
 }
@@ -61,8 +61,10 @@ class FormCard extends StatelessWidget {
       if (i > 0) items.add(const FormDivider());
       items.add(children[i]);
     }
-    return Container(
-      decoration: BoxDecoration(color: context.colors.card, borderRadius: BorderRadius.circular(AppTheme.radius)),
+    // A Material (not a coloured box), so list rows can show their tap effect on it.
+    return Material(
+      color: context.colors.card,
+      borderRadius: BorderRadius.circular(AppTheme.radius),
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: items),
     );
@@ -152,14 +154,22 @@ class ValueRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            if (icon != null) ...[Icon(icon, size: 20, color: context.accent), const SizedBox(width: 12)],
-            Expanded(child: Text(title, style: const TextStyle(fontSize: 16))),
-            if (showDot) Container(width: 8, height: 8, margin: const EdgeInsets.only(right: 6), decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-            if (value.isNotEmpty) Flexible(child: Text(value, textAlign: TextAlign.right, style: TextStyle(fontSize: 15, color: color))),
-            if (chevron && onTap != null) Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.chevron_right, size: 20, color: context.colors.secondaryText)),
-          ],
+        // The title takes the width it needs (at most 62%); the value gets ALL the rest and sits at the right edge.
+        child: LayoutBuilder(
+          builder: (context, box) => Row(
+            children: [
+              if (icon != null) ...[Icon(icon, size: 20, color: context.accent), const SizedBox(width: 12)],
+              ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.62), child: Text(title, style: const TextStyle(fontSize: 16))),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (showDot) Container(width: 8, height: 8, margin: const EdgeInsets.only(right: 6), decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                  if (value.isNotEmpty) Flexible(child: Text(value, textAlign: TextAlign.right, style: TextStyle(fontSize: 15, color: color))),
+                ]),
+              ),
+              if (chevron && onTap != null) Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.chevron_right, size: 20, color: context.colors.secondaryText)),
+            ],
+          ),
         ),
       ),
     );
@@ -268,4 +278,127 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
     ),
   );
   return result ?? false;
+}
+
+// The Aerosentry logo (the same picture as in the iOS app).
+class AppLogo extends StatelessWidget {
+  const AppLogo({super.key, this.size = 100});
+  final double size; // the width
+
+  @override
+  Widget build(BuildContext context) => Center(child: Image.asset('assets/logo.png', width: size, fit: BoxFit.contain, semanticLabel: 'Aerosentry'));
+}
+
+// Logo, app name and a line under it, at the top of the Overview.
+class PropertyHeader extends StatelessWidget {
+  const PropertyHeader({super.key, required this.subtitle});
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        const SizedBox(width: 56, height: 56, child: AppLogo(size: 44)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Aerosentry', style: TextStyle(fontSize: 27, fontWeight: FontWeight.bold)),
+            Text(subtitle, key: const Key('property-name'), style: TextStyle(fontSize: 13, color: context.colors.secondaryText)),
+          ]),
+        ),
+      ]);
+}
+
+// A card with a coloured title and a message, for example "System not configured".
+class NoticeCard extends StatelessWidget {
+  const NoticeCard({super.key, required this.title, required this.message, this.color});
+  final String title;
+  final String message;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: context.colors.card, borderRadius: BorderRadius.circular(AppTheme.radius)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: color ?? context.colors.warning)),
+          const SizedBox(height: 8),
+          Text(message, style: TextStyle(fontSize: 14, color: context.colors.secondaryText)),
+        ]),
+      );
+}
+
+// A big tick with a title and a message (the success screens).
+class ResultMessage extends StatelessWidget {
+  const ResultMessage({super.key, required this.title, required this.message});
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        Icon(Icons.check_circle, size: 72, color: context.colors.success),
+        const SizedBox(height: 14),
+        Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Text(message, textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: context.colors.secondaryText)),
+      ]);
+}
+
+// A row inside a card with a name and a line under it, and anything at the end.
+class TwoLineRow extends StatelessWidget {
+  const TwoLineRow({super.key, required this.title, required this.subtitle, this.trailing, this.leading, this.onTap, this.chevron = false});
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+  final Widget? leading;
+  final VoidCallback? onTap;
+  final bool chevron;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            if (leading != null) ...[leading!, const SizedBox(width: 12)],
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 16)),
+                if (subtitle.isNotEmpty) Text(subtitle, style: TextStyle(fontSize: 13, color: context.colors.secondaryText)),
+              ]),
+            ),
+            if (trailing != null) ...[const SizedBox(width: 8), trailing!],
+            if (chevron) ...[const SizedBox(width: 4), Icon(Icons.chevron_right, size: 20, color: context.colors.secondaryText)],
+          ]),
+        ),
+      );
+}
+
+// A coloured dot with a word, for example a green "Active".
+class StatusDot extends StatelessWidget {
+  const StatusDot({super.key, required this.text, required this.color});
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 8, height: 8, margin: const EdgeInsets.only(right: 6), decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        Text(text, style: TextStyle(color: color)),
+      ]);
+}
+
+// The solid red button (delete).
+class DangerButton extends StatelessWidget {
+  const DangerButton({super.key, required this.title, required this.onPressed});
+  final String title;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 50,
+        child: FilledButton(
+          onPressed: onPressed,
+          style: FilledButton.styleFrom(backgroundColor: context.colors.danger, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radius))),
+          child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        ),
+      );
 }

@@ -157,3 +157,35 @@ class _Painter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _Painter old) => true;
 }
+
+// Only the cells (outlines and names), with a see-through background: for drawing over live video.
+class CellOverlay extends StatelessWidget {
+  const CellOverlay({super.key, required this.cells, this.highlightedCellId});
+  final List<WallCell> cells; // every one with its four corners
+  final String? highlightedCellId;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final accent = context.accent;
+        return Stack(children: [
+          Positioned.fill(
+            child: CustomPaint(painter: _Painter([
+              // corners are stored top left, bottom left, top right, bottom right: draw them going round
+              for (final c in cells)
+                CanvasPath([c.corners[0], c.corners[2], c.corners[3], c.corners[1]],
+                    closed: true, fill: c.id == highlightedCellId, color: c.id == highlightedCellId ? accent : Colors.white),
+            ])),
+          ),
+          for (final c in cells)
+            Positioned(
+              left: c.corners.map((p) => p.x).reduce((a, b) => a + b) / 4 * box.maxWidth - 14,
+              top: c.corners.map((p) => p.y).reduce((a, b) => a + b) / 4 * box.maxHeight - 10,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(color: c.id == highlightedCellId ? accent : Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(4)),
+                child: Text(c.label, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+              ),
+            ),
+        ]);
+      });
+}

@@ -22,7 +22,7 @@ class DronesScreen extends StatelessWidget {
       body: ScreenBody(onRefresh: onReload, children: [
         const DemoNotice('Demo data: the server has no drone feature yet, so drones are kept on this phone and the preflight check is simulated.'),
         const SectionHeader('Fleet'),
-        if (loaded && drones.isEmpty) const EmptyCard(title: 'No drone yet', message: 'Register a drone to enable automatic response.'),
+        if (loaded && drones.isEmpty) const EmptyCard(title: 'No drone yet', message: 'Drones here are demo data only. Detection and alerts work without a drone.'),
         if (drones.isNotEmpty)
           FormCard(children: [
             for (final d in drones)

@@ -27,14 +27,24 @@ class ApiPerimeterRepository implements PerimeterRepository {
     return list.map((e) => _grid(e as Map<String, dynamic>)).toList();
   }
 
+  // A refused grid change (409) carries the server's own words ("used by a wall", "outside the smaller grid").
   @override
   Future<LaserGrid> saveGrid(LaserGrid grid, Property property) async {
-    final json = await guard(
-      () => _net.send('/laser-grids/create', 'POST', query: {'propertyId': property.id},
-          body: {'name': grid.name, 'rows': grid.rows, 'columns': grid.columns, 'squareSizeMeters': grid.squareSize}),
-      conflict: 'A laser grid with this name already exists.',
-    ) as Map<String, dynamic>;
+    final body = {'name': grid.name, 'rows': grid.rows, 'columns': grid.columns, 'squareSizeMeters': grid.squareSize};
+    final json = await guard(() => grid.id.isEmpty
+        ? _net.send('/laser-grids/create', 'POST', query: {'propertyId': property.id}, body: body)
+        : _net.send('/laser-grids/update', 'PUT', query: {'propertyId': property.id, 'gridId': grid.id}, body: body)) as Map<String, dynamic>;
     return _grid(json);
+  }
+
+  @override
+  Future<void> deleteGrid(LaserGrid grid, Property property) =>
+      guard(() => _net.delete('/laser-grids/delete', query: {'propertyId': property.id, 'gridId': grid.id}));
+
+  @override
+  Future<WallCheck> validate(Wall wall, Property property) async {
+    final json = await guard(() => _net.get('/walls/validate', query: {'propertyId': property.id, 'wallId': wall.id})) as Map<String, dynamic>;
+    return WallCheck(isReady: json['status'] == 'Valid', problems: ((json['problems'] as List?) ?? const []).cast<String>());
   }
 
   @override
@@ -51,7 +61,7 @@ class ApiPerimeterRepository implements PerimeterRepository {
     final annotation = wall.annotation;
     if (cameraId == null) throw const AppException('Choose a camera for this wall.');
     if (annotation == null || !annotation.isComplete) {
-      throw const AppException('Mark the wall on the camera picture first: two points on its top edge and two on its bottom edge.');
+      throw const AppException('Mark the wall on the camera picture first: at least two points on its top edge and two on its bottom edge.');
     }
     final json = await _net.send('/walls/create', 'POST', query: {'propertyId': property.id}, body: _wallBody(wall.name, cameraId, annotation, wall.laserGridId, null, null)) as Map<String, dynamic>;
     if (wall.cells.isEmpty) return _wall(json);
@@ -70,10 +80,12 @@ class ApiPerimeterRepository implements PerimeterRepository {
     }
     final annotation = wall.annotation ?? _annotation(current);
     final gridChanged = wall.laserGridId != current['laserGridId'];
-    if (wall.name != current['name'] || gridChanged || !_sameAnnotation(annotation, _annotation(current))) {
+    final square = wall.cameraSquare;
+    final squareChanged = square != _cameraSquare(current);
+    if (wall.name != current['name'] || gridChanged || squareChanged || !_sameAnnotation(annotation, _annotation(current))) {
       current = await _net.send('/walls/update', 'PUT', query: q,
           body: _wallBody(wall.name, current['cameraId'] as String, annotation, wall.laserGridId,
-              gridChanged ? null : current['cameraGridRow'] as int?, gridChanged ? null : current['cameraGridCol'] as int?)) as Map<String, dynamic>;
+              square?.row, square?.column)) as Map<String, dynamic>; // a new grid arrives here with none
     }
 
     // 2. the cells
@@ -165,6 +177,12 @@ class ApiPerimeterRepository implements PerimeterRepository {
     return true;
   }
 
+  static GridSquare? _cameraSquare(Map<String, dynamic> j) {
+    final row = j['cameraGridRow'] as int?;
+    final column = j['cameraGridCol'] as int?;
+    return row == null || column == null ? null : GridSquare(row, column);
+  }
+
   static Wall _wall(Map<String, dynamic> j) {
     final cells = ((j['cells'] as List).cast<Map<String, dynamic>>()..sort((a, b) => (a['position'] as int).compareTo(b['position'] as int))).map((c) => WallCell(
           id: c['id'] as String,
@@ -181,6 +199,7 @@ class ApiPerimeterRepository implements PerimeterRepository {
       laserGridId: j['laserGridId'] as String?,
       annotation: _annotation(j),
       detectionEnabled: (j['detectionEnabled'] as bool?) ?? false,
+      cameraSquare: _cameraSquare(j),
     );
   }
 

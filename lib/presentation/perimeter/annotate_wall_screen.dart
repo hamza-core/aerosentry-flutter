@@ -6,12 +6,13 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../domain/camera.dart';
 import '../../domain/perimeter.dart';
+import '../../domain/wall_drawing.dart';
 import '../session.dart';
 import 'picture_canvas.dart';
 
-// Annotating a wall: the administrator draws where the wall is on a real picture from its camera.
-// Tap 4 points in this order: the TOP edge left end, the TOP edge right end, then the BOTTOM edge left end and the
-// BOTTOM edge right end. Drag a point to refine it. The intrusion model works from exactly these lines.
+// Annotating a wall: the administrator draws where the wall is on a real picture from its camera: points along its TOP
+// edge, "Top Edge Done", then points along its BOTTOM edge (2 to 100 each). Drag a point to refine it. The rules are in
+// domain/wall_drawing.dart; the intrusion model works from exactly these lines.
 //
 // `wall` null  = a new wall named `name`, created when this is saved (it then opens the cell editor).
 // `wall` given = draw an existing wall again.
@@ -26,15 +27,7 @@ class AnnotateWallScreen extends StatefulWidget {
 }
 
 class _AnnotateWallScreenState extends State<AnnotateWallScreen> {
-  static const _steps = [
-    'Tap the TOP edge of the wall, at its LEFT end',
-    'Tap the TOP edge of the wall, at its RIGHT end',
-    'Tap the BOTTOM edge of the wall, at its LEFT end',
-    'Tap the BOTTOM edge of the wall, at its RIGHT end',
-  ];
-  static const _labels = ['TL', 'TR', 'BL', 'BR'];
-
-  List<NormalizedPoint> _points = [];
+  WallDrawing _drawing = const WallDrawing();
   CameraSnapshot? _shot;
   bool _loading = true;
   bool _saving = false;
@@ -45,7 +38,7 @@ class _AnnotateWallScreenState extends State<AnnotateWallScreen> {
   void initState() {
     super.initState();
     final a = widget.wall?.annotation;
-    if (a != null && a.isComplete) _points = [...a.top, ...a.bottom];
+    if (a != null && a.isComplete) _drawing = WallDrawing.from(a);
     _loadPicture();
   }
 
@@ -60,14 +53,7 @@ class _AnnotateWallScreenState extends State<AnnotateWallScreen> {
     if (mounted) setState(() => _loading = false);
   }
 
-  bool get _complete => _points.length == 4 && _shot != null;
-
-  // Each edge is stored left to right, whichever order the two points were tapped in.
-  WallAnnotation get _annotation {
-    final top = _points.sublist(0, 2)..sort((a, b) => a.x.compareTo(b.x));
-    final bottom = _points.sublist(2, 4)..sort((a, b) => a.x.compareTo(b.x));
-    return WallAnnotation(top: top, bottom: bottom, frameWidth: _shot!.width, frameHeight: _shot!.height);
-  }
+  WallAnnotation? get _annotation => _shot == null ? null : _drawing.annotation(_shot!.width, _shot!.height);
 
   Future<void> _save() async {
     setState(() { _saving = true; _error = null; });
@@ -78,7 +64,7 @@ class _AnnotateWallScreenState extends State<AnnotateWallScreen> {
         final wall = await service.createWall(widget.name, widget.camera.id, _annotation, property);
         if (mounted) Navigator.pop(context, wall); // the caller opens the cell editor
       } else {
-        final wall = await service.saveAnnotation(_annotation, widget.wall!, property);
+        final wall = await service.saveAnnotation(_annotation!, widget.wall!, property);
         if (mounted) Navigator.pop(context, wall);
       }
     } catch (e) {
@@ -91,12 +77,17 @@ class _AnnotateWallScreenState extends State<AnnotateWallScreen> {
   @override
   Widget build(BuildContext context) {
     final shot = _shot;
+    final accent = Theme.of(context).colorScheme.primary;
+    final area = WallDrawing.outline(_drawing.top, _drawing.bottom);
     final paths = <CanvasPath>[
-      if (_points.length >= 2) CanvasPath(_points.sublist(0, 2), color: Theme.of(context).colorScheme.primary),
-      if (_points.length == 4) ...[
-        CanvasPath(_points.sublist(2, 4), color: Theme.of(context).colorScheme.primary),
-        CanvasPath([_points[0], _points[1], _points[3], _points[2]], closed: true, fill: true, color: Theme.of(context).colorScheme.primary, width: 1),
-      ],
+      if (area.isNotEmpty) CanvasPath(area, closed: true, fill: true, color: accent, width: 1),
+      if (_drawing.top.length >= 2) CanvasPath(_drawing.top, color: accent),
+      if (_drawing.bottom.length >= 2) CanvasPath(_drawing.bottom, color: accent),
+    ];
+    final handles = [
+      for (final edge in WallEdge.values)
+        for (var i = 0; i < _drawing.pointsOf(edge).length; i++)
+          CanvasHandle('${edge.name}-$i', _drawing.pointsOf(edge)[i], '${edge == WallEdge.top ? 'T' : 'B'}${i + 1}'),
     ];
     return Scaffold(
       appBar: AppBar(title: const Text('Annotate Wall')),
@@ -107,10 +98,12 @@ class _AnnotateWallScreenState extends State<AnnotateWallScreen> {
               image: Uint8List.fromList(shot.jpeg),
               ratio: shot.width / shot.height,
               paths: paths,
-              handles: [for (var i = 0; i < _points.length; i++) CanvasHandle('$i', _points[i], _labels[i])],
-              hint: _points.length < 4 ? _steps[_points.length] : 'Drag a point to adjust it',
-              onTap: (p) => setState(() { if (_points.length < 4) _points = [..._points, p]; }),
-              onDrag: (id, p) => setState(() => _points[int.parse(id)] = p),
+              handles: handles,
+              onTap: (p) => setState(() => _drawing = _drawing.tap(p)),
+              onDrag: (id, p) => setState(() {
+                final parts = id.split('-');
+                _drawing = _drawing.move(WallEdge.values.byName(parts[0]), int.parse(parts[1]), p);
+              }),
             )
           else
             Container(
@@ -131,18 +124,16 @@ class _AnnotateWallScreenState extends State<AnnotateWallScreen> {
             ),
           SectionHeader(widget.wall == null ? 'Mark ${widget.name} on the picture' : 'Mark the wall again'),
           const FootnoteText('The system watches the wall between these lines. Mark the top edge and the bottom edge of the whole wall as you see it from this camera. Keep the camera and its picture size fixed afterwards: if the camera moves, mark the wall again.'),
+          if (shot != null) Text(_drawing.hint, key: const Key('wall-hint'), style: TextStyle(fontWeight: FontWeight.w600, color: accent)),
           FormCard(children: [
-            for (var i = 0; i < 4; i++)
-              ValueRow(
-                title: '${i + 1} · ${_steps[i].replaceFirst('Tap the ', '')}',
-                value: i < _points.length ? 'Marked' : 'Not set',
-                valueColor: i < _points.length ? context.colors.success : context.colors.warning,
-                chevron: false,
-              ),
+            ValueRow(title: '1 · Top edge', value: '${_drawing.top.length} points', valueColor: WallAnnotation.isValidEdge(_drawing.top) ? context.colors.success : context.colors.warning, chevron: false),
+            ValueRow(title: '2 · Bottom edge', value: '${_drawing.bottom.length} points', valueColor: WallAnnotation.isValidEdge(_drawing.bottom) ? context.colors.success : context.colors.warning, chevron: false),
           ]),
+          if (_drawing.current == WallEdge.top) PrimaryButton(title: 'Top Edge Done', onPressed: _drawing.canFinishTop ? () => setState(() => _drawing = _drawing.finishTop()) : null),
           ErrorText(_error),
-          SecondaryButton(title: 'Reset Points', onPressed: () => setState(() => _points = [])),
-          PrimaryButton(title: widget.wall == null ? 'Save Wall & Mark Cells' : 'Save Annotation', loading: _saving, onPressed: _complete ? _save : null),
+          SecondaryButton(title: 'Undo', onPressed: () => setState(() => _drawing = _drawing.undo())),
+          SecondaryButton(title: 'Reset Points', onPressed: () => setState(() => _drawing = const WallDrawing())),
+          PrimaryButton(title: widget.wall == null ? 'Save Wall & Mark Cells' : 'Save Annotation', loading: _saving, onPressed: _annotation != null ? _save : null),
         ]),
       ),
     );

@@ -1,14 +1,16 @@
 import 'dart:typed_data';
 
 import 'errors.dart';
+import 'face_capture.dart';
 import 'property.dart';
 
 // DOMAIN - authorized people: recognised by face, so they are not treated as intruders.
 
 enum PersonCategory {
   resident('Resident'),
-  employee('Employee'),
-  visitor('Visitor');
+  visitor('Visitor'),
+  securityGuard('Guard'), // a face label, not a guard's login
+  other('Other');
 
   const PersonCategory(this.title);
   final String title;
@@ -53,8 +55,9 @@ class PersonForm {
 
 abstract class PersonRepository {
   Future<List<AuthorizedPerson>> people(Property property);
-  // The liveness video (10 to 20 s): the server picks the sharpest frame of each head pose and computes the embeddings.
-  Future<AuthorizedPerson> enroll(AuthorizedPerson person, Uint8List video, Property property);
+  // `faces` are the pictures the capture screen chose.
+  Future<AuthorizedPerson> enroll(AuthorizedPerson person, List<Uint8List> faces, Property property);
+  Future<FaceCheck> checkFace(Uint8List jpeg, Property property); // one live picture, nothing is stored
   Future<AuthorizedPerson> update(AuthorizedPerson person, Property property); // details and access on/off
   Future<void> delete(AuthorizedPerson person, Property property);
 }
@@ -99,10 +102,12 @@ class PersonService {
     );
   }
 
-  Future<AuthorizedPerson> enroll(PersonForm form, Uint8List? video, Property property) {
+  Future<FaceCheck> checkFace(Uint8List jpeg, Property property) => _repository.checkFace(jpeg, property);
+
+  Future<AuthorizedPerson> enroll(PersonForm form, List<Uint8List> faces, Property property) {
     final person = _fromForm(form);
-    if (video == null || video.isEmpty) throw const AppException('Record the liveness video so the face can be verified.');
-    return _repository.enroll(person, video, property);
+    if (faces.length < FaceCaptureRules.target) throw const AppException('Capture the face first.');
+    return _repository.enroll(person, faces, property);
   }
 
   Future<AuthorizedPerson> edit(AuthorizedPerson existing, PersonForm form, Property property) =>

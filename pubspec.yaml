@@ -40,7 +40,9 @@ dependencies:
   http_parser: ^4.1.2
   camera: ^0.12.2
   video_player: ^2.14.1
-  flutter_tts: ^4.2.5
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.13.0
+  webview_flutter_wkwebview: ^3.26.0
 
 dev_dependencies:
   flutter_test:
@@ -65,6 +67,10 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # The Aerosentry logo, the same picture the iOS app uses. It is built into the app: nothing is downloaded.
+  assets:
+    - assets/logo.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

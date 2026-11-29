@@ -7,7 +7,7 @@ import '../../main.dart' show RootGate;
 import '../onboarding/property_form_screen.dart';
 import '../session.dart';
 
-// All properties of this person: switch, add (admin), edit (admin), delete (admin).
+// Your properties, as in the iOS app: a tap switches to one; with "Edit" on, a tap opens it to change or delete it.
 class PropertiesScreen extends StatefulWidget {
   const PropertiesScreen({super.key});
 
@@ -17,7 +17,7 @@ class PropertiesScreen extends StatefulWidget {
 
 class _PropertiesScreenState extends State<PropertiesScreen> {
   List<Property> _list = [];
-  bool _loaded = false;
+  bool _editing = false;
   String? _error;
 
   @override
@@ -33,79 +33,63 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
-    if (mounted) setState(() => _loaded = true);
+  }
+
+  // Another property (or changed details): the app shows the current one everywhere, so it starts fresh.
+  void _restart() {
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    RootGate.refresh();
+  }
+
+  Future<void> _tap(Property p) async {
+    if (_editing) {
+      final result = await Navigator.push<Object>(context, MaterialPageRoute(builder: (_) => PropertyFormScreen(editing: p, canDelete: true)));
+      if (!mounted) return;
+      if (result == 'deleted' && Session.property?.id == p.id) {
+        final next = await Session.container.properties.currentProperty(Session.user!);
+        Session.property = next; // none left: the app goes back to "Add your first property"
+        if (mounted) _restart();
+      } else {
+        await _load();
+      }
+      return;
+    }
+    if (p.id == Session.property?.id) return;
+    await Session.container.properties.select(p, Session.user!);
+    Session.property = p;
+    if (mounted) _restart();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final isAdmin = Session.user!.isAdmin;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Properties')),
-      body: SafeArea(
-        child: ScreenBody(onRefresh: _load, children: [
-          ErrorText(_error),
-          if (_loaded && _list.isEmpty) const EmptyCard(title: 'No properties', message: 'Nothing here yet.'),
-          if (_list.isNotEmpty)
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Properties'), actions: [
+          TextButton(onPressed: () => setState(() => _editing = !_editing), child: Text(_editing ? 'Done' : 'Edit')),
+        ]),
+        body: SafeArea(
+          child: ScreenBody(onRefresh: _load, children: [
+            const SectionHeader('Your properties'),
             FormCard(children: [
               for (final p in _list)
-                ListTile(
+                TwoLineRow(
                   key: Key('property-${p.name}'),
-                  title: Text(p.name),
-                  subtitle: p.address.isEmpty ? null : Text(p.address),
-                  trailing: p.id == Session.property?.id
-                      ? Icon(Icons.check, color: context.accent)
-                      : null,
-                  onTap: () async {
-                    await Session.container.properties.select(p, Session.user!);
-                    Session.property = p;
-                    if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
-                    RootGate.refresh();
-                  },
-                  onLongPress: isAdmin ? () => _edit(p) : null,
+                  title: p.name,
+                  subtitle: p.address,
+                  trailing: _editing
+                      ? Icon(Icons.edit, size: 20, color: context.accent)
+                      : (p.id == Session.property?.id ? Icon(Icons.check, color: context.accent) : null),
+                  onTap: () => _tap(p),
                 ),
             ]),
-          if (isAdmin) const FootnoteText('Tap a property to switch to it. Press and hold to edit or delete it.'),
-          if (isAdmin)
+            const FootnoteText('Tap a property to switch to it. Each property has its own cameras, walls, laser grids and drones.'),
+            ErrorText(_error),
             PrimaryButton(
               title: 'Add Property',
               onPressed: () async {
-                await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const PropertyFormScreen(title: 'Add Property')));
-                if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
-                RootGate.refresh();
+                await Navigator.push<Object>(context, MaterialPageRoute(builder: (_) => const PropertyFormScreen()));
+                if (mounted) _restart();
               },
             ),
-        ]),
-      ),
-    );
-  }
-
-  Future<void> _edit(Property p) async {
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      builder: (_) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('Edit'), onTap: () => Navigator.pop(context, 'edit')),
-          ListTile(leading: Icon(Icons.delete_outline, color: context.colors.danger), title: Text('Delete', style: TextStyle(color: context.colors.danger)), onTap: () => Navigator.pop(context, 'delete')),
-        ]),
-      ),
-    );
-    if (!mounted || choice == null) return;
-    if (choice == 'edit') {
-      await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => PropertyFormScreen(editing: p)));
-      await _load();
-    } else {
-      final ok = await confirm(context, title: 'Delete ${p.name}?', message: 'The property, its cameras, walls and alerts will be removed.', action: 'Delete', destructive: true);
-      if (!ok) return;
-      try {
-        await Session.container.properties.delete(p, Session.user!);
-        final next = await Session.container.properties.currentProperty(Session.user!);
-        Session.property = next;
-        if (next == null && mounted) Navigator.of(context).popUntil((r) => r.isFirst);
-        RootGate.refresh();
-        if (next != null) await _load();
-      } catch (e) {
-        if (mounted) setState(() => _error = e.toString());
-      }
-    }
-  }
+          ]),
+        ),
+      );
 }

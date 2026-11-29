@@ -12,7 +12,17 @@ class GuardAccount {
   String get statusText => isSuspended ? 'Suspended' : 'Active';
 }
 
+// One of the administrator's properties, and whether this guard may see it.
+class GuardPropertyAccess {
+  const GuardPropertyAccess({required this.propertyId, required this.name, required this.isAllowed});
+  final String propertyId;
+  final String name;
+  final bool isAllowed;
+}
+
 abstract class GuardRepository {
+  Future<List<GuardPropertyAccess>> propertyAccess(String guardId);
+  Future<void> setAccess(bool allowed, String propertyId, String guardId);
   Future<List<GuardAccount>> guards(AppUser admin);
   Future<GuardAccount> add(String name, String email, String password, AppUser admin);
   Future<void> setSuspended(bool suspended, String guardId);
@@ -40,4 +50,6 @@ class GuardService {
 
   Future<void> setSuspended(bool suspended, String guardId) => _repository.setSuspended(suspended, guardId);
   Future<void> remove(String guardId) => _repository.remove(guardId);
+  Future<List<GuardPropertyAccess>> propertyAccess(String guardId) => _repository.propertyAccess(guardId);
+  Future<void> setAccess(bool allowed, String propertyId, String guardId) => _repository.setAccess(allowed, propertyId, guardId);
 }

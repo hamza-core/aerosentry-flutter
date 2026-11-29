@@ -2,22 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/theme.dart';
-import '../../core/widgets.dart';
 import '../../data/alert_live.dart';
 import '../../domain/camera.dart';
 import '../../domain/drone.dart';
 import '../../domain/incident.dart';
 import '../../domain/perimeter.dart';
 import '../../domain/setup.dart';
-import '../cameras/camera_tile.dart';
 import '../cameras/cameras_screen.dart';
 import '../drones/drones_screen.dart';
+import '../incidents/incident_alarm.dart';
 import '../incidents/incidents_screen.dart';
 import '../perimeter/perimeter_screen.dart';
 import '../session.dart';
-import '../settings/response_screen.dart';
-import '../settings/settings_screen.dart';
+import 'overview_tab.dart';
 
 // The tabs of the main app. Admins see the Perimeter tab; guards do not (same as the iOS app).
 // The shell loads what several tabs share (cameras, walls, laser grids, incidents) and hands it down.
@@ -39,10 +36,16 @@ class _MainShellState extends State<MainShell> {
   String? _error;
   StreamSubscription<void>? _live;
   Timer? _safety;
+  final IncidentAlarm _alarm = IncidentAlarm();
 
   @override
   void initState() {
     super.initState();
+    // After this frame: the pop-up may not be rebuilt while the screen is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) IncidentAlarm.current.value = _alarm;
+    });
+    IncidentAlarm.openRequests.addListener(_showIncidentsTab);
     _reload();
     // The server PUSHES alerts (see AlertLive): reload the incidents when one arrives.
     _live = AlertLive.instance.changes.listen((_) => _loadIncidents());
@@ -53,7 +56,18 @@ class _MainShellState extends State<MainShell> {
   void dispose() {
     _live?.cancel();
     _safety?.cancel();
+    IncidentAlarm.openRequests.removeListener(_showIncidentsTab);
+    _alarm.close();
+    final alarm = _alarm;
+    // Later: the widget tree is locked while screens are being removed. Another main screen may have taken over.
+    Future<void>.microtask(() {
+      if (IncidentAlarm.current.value == alarm) IncidentAlarm.current.value = null;
+    });
     super.dispose();
+  }
+
+  void _showIncidentsTab() {
+    if (mounted) setState(() => _index = 1);
   }
 
   Future<void> _reload() async {
@@ -75,22 +89,24 @@ class _MainShellState extends State<MainShell> {
   Future<void> _loadIncidents() async {
     try {
       final list = await Session.container.incidents.incidents(Session.property!);
-      if (mounted) setState(() => _incidents = list);
+      if (mounted) {
+        setState(() => _incidents = list);
+        _alarm.update(list);
+      }
     } catch (_) {} // keep what we have; the next push or the 60 s safety net tries again
   }
 
   SetupStatus get _status => SetupStatus.of(cameras: _cameras, walls: _walls, grids: _grids, droneCount: _drones.length);
-  Incident? get _active => _incidents.where((i) => i.isActive).firstOrNull;
 
   @override
   Widget build(BuildContext context) {
     final isAdmin = Session.user!.isAdmin;
     final tabs = <_Tab>[
-      _Tab('Overview', Icons.grid_view_outlined, Icons.grid_view, _OverviewTab(
-        status: _status, active: _active, error: _error, onReload: _reload, cameras: _cameras,
-        goTo: (i) => setState(() => _index = i), isAdmin: isAdmin, onOpenIncident: () => setState(() => _index = 1),
+      _Tab('Overview', Icons.grid_view_outlined, Icons.grid_view, OverviewTab(
+        status: _status, loaded: _loaded, error: _error, cameras: _cameras, walls: _walls, grids: _grids, incidents: _incidents,
+        onReload: _reload, goToTab: (i) => setState(() => _index = i == 4 && !isAdmin ? 3 : i),
       )),
-      _Tab('Incidents', Icons.warning_amber_outlined, Icons.warning_amber, IncidentsScreen(incidents: _incidents, loaded: _loaded, onReload: _loadIncidents), badge: _active != null),
+      _Tab('Incidents', Icons.warning_amber_outlined, Icons.warning_amber, IncidentsScreen(incidents: _incidents, loaded: _loaded, onReload: _loadIncidents), badge: _incidents.where((i) => i.isActive).length),
       _Tab('Cameras', Icons.videocam_outlined, Icons.videocam, CamerasScreen(cameras: _cameras, loaded: _loaded, error: _error, onReload: _reload)),
       if (isAdmin) _Tab('Perimeter', Icons.apartment_outlined, Icons.apartment, PerimeterScreen(walls: _walls, grids: _grids, cameras: _cameras, loaded: _loaded, onReload: _reload)),
       _Tab('Drones', Icons.grain_outlined, Icons.grain, DronesScreen(drones: _drones, grids: _grids, loaded: _loaded, onReload: _reload)),
@@ -105,8 +121,8 @@ class _MainShellState extends State<MainShell> {
         destinations: [
           for (final t in tabs)
             NavigationDestination(
-              icon: Badge(isLabelVisible: t.badge, child: Icon(t.icon)),
-              selectedIcon: Badge(isLabelVisible: t.badge, child: Icon(t.selectedIcon)),
+              icon: Badge.count(count: t.badge, isLabelVisible: t.badge > 0, child: Icon(t.icon)),
+              selectedIcon: Badge.count(count: t.badge, isLabelVisible: t.badge > 0, child: Icon(t.selectedIcon)),
               label: t.label,
             ),
         ],
@@ -116,127 +132,10 @@ class _MainShellState extends State<MainShell> {
 }
 
 class _Tab {
-  const _Tab(this.label, this.icon, this.selectedIcon, this.body, {this.badge = false});
+  const _Tab(this.label, this.icon, this.selectedIcon, this.body, {this.badge = 0});
   final String label;
   final IconData icon;
   final IconData selectedIcon;
   final Widget body;
-  final bool badge;
-}
-
-class _OverviewTab extends StatelessWidget {
-  const _OverviewTab({
-    required this.status,
-    required this.active,
-    required this.error,
-    required this.onReload,
-    required this.cameras,
-    required this.goTo,
-    required this.isAdmin,
-    required this.onOpenIncident,
-  });
-  final SetupStatus status;
-  final Incident? active;
-  final String? error;
-  final Future<void> Function() onReload;
-  final List<Camera> cameras;
-  final void Function(int tab) goTo;
-  final bool isAdmin;
-  final VoidCallback onOpenIncident;
-
-  @override
-  Widget build(BuildContext context) {
-    final property = Session.property!;
-    final colors = context.colors;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Overview'),
-        actions: [
-          IconButton(
-            key: const Key('open-settings'),
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () async {
-              await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-              await onReload();
-            },
-          ),
-        ],
-      ),
-      body: ScreenBody(onRefresh: onReload, children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(color: colors.card, borderRadius: BorderRadius.circular(AppTheme.radius)),
-          child: Row(children: [
-            Icon(Icons.home_work_outlined, color: context.accent, size: 30),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(property.name, key: const Key('property-name'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-                if (property.address.isNotEmpty) Text(property.address, style: TextStyle(color: colors.secondaryText)),
-                Text('${Session.user!.name} · ${Session.user!.role.title}', style: TextStyle(fontSize: 13, color: colors.secondaryText)),
-              ]),
-            ),
-          ]),
-        ),
-        if (active != null)
-          InkWell(
-            key: const Key('active-banner'),
-            onTap: onOpenIncident,
-            borderRadius: BorderRadius.circular(AppTheme.radius),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: colors.danger.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(AppTheme.radius), border: Border.all(color: colors.danger)),
-              child: Row(children: [
-                Icon(Icons.warning_amber_rounded, color: colors.danger),
-                const SizedBox(width: 10),
-                Expanded(child: Text('${active!.title} · ${active!.locationText}', style: TextStyle(color: colors.danger, fontWeight: FontWeight.w600))),
-                Icon(Icons.chevron_right, color: colors.danger),
-              ]),
-            ),
-          ),
-        ErrorText(error),
-        const SectionHeader('Cameras'),
-        if (cameras.isEmpty)
-          const EmptyCard(title: 'No cameras yet', message: 'Add a camera in the Cameras tab and its live picture appears here.')
-        else ...[
-          CameraTile(camera: cameras.first, aspect: 3 / 2),
-          for (var i = 1; i < cameras.length && i < 5; i += 2)
-            Row(children: [
-              Expanded(child: CameraTile(camera: cameras[i], compact: true)),
-              const SizedBox(width: 12),
-              Expanded(child: i + 1 < cameras.length && i + 1 < 5 ? CameraTile(camera: cameras[i + 1], compact: true) : const SizedBox.shrink()),
-            ]),
-          if (cameras.length > 5) FootnoteText('${cameras.length - 5} more cameras are in the Cameras tab.'),
-        ],
-        SectionHeader('Setup · ${status.doneCount} of ${SetupStep.values.length} done'),
-        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: status.doneCount / SetupStep.values.length, minHeight: 6)),
-        FormCard(children: [
-          for (final step in SetupStep.values)
-            ValueRow(
-              key: Key('step-${step.name}'),
-              title: step.title,
-              value: status.valueText(step),
-              valueColor: status.isDone(step) ? colors.success : colors.warning,
-              showDot: true,
-              onTap: !isAdmin && step != SetupStep.camera
-                  ? null
-                  : () async {
-                      switch (step) {
-                        case SetupStep.camera:
-                          goTo(2);
-                        case SetupStep.drone:
-                          goTo(4);
-                        case SetupStep.automaticResponse:
-                          await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => ResponseScreen(status: status)));
-                          await onReload();
-                        default:
-                          goTo(3);
-                      }
-                    },
-            ),
-        ]),
-        const FootnoteText('The drone step uses demo drones kept on this phone: the server has no drone feature yet, and it is not needed to start watching.'),
-      ]),
-    );
-  }
+  final int badge;
 }

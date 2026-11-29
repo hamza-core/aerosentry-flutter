@@ -7,7 +7,7 @@ import 'network_layer.dart';
 // DATA - the real server for incidents (a port of APIIncidentRepository.swift).
 // The server calls them ALERTS and has no drone yet:
 //   New or Acknowledged  -> still active (stage "Person detected")
-//   Closed -> Resolved, FalseAlarm -> False alarm, Escalated -> Escalated, ConfirmedAuthorized -> Resolved
+//   Closed -> Resolved, FalseAlarm -> False alarm, Escalated -> Escalated, ConfirmedAuthorized -> Authorized person
 // New alerts arrive by SignalR (AlertLive); this repository only reads the list and sends the actions.
 class ApiIncidentRepository implements IncidentRepository {
   final _net = NetworkLayer.instance;
@@ -45,15 +45,24 @@ class ApiIncidentRepository implements IncidentRepository {
   }
 
   @override
-  Future<Incident> close(Incident incident, IncidentOutcome outcome, Property property) async {
+  Future<Incident> close(Incident incident, IncidentOutcome outcome, Property property, {String? note}) async {
     final action = switch (outcome) {
       IncidentOutcome.resolved => 'close',
       IncidentOutcome.falseAlarm => 'mark-false-alarm',
       IncidentOutcome.escalated => 'escalate', // admins only: a guard gets "no permission"
+      IncidentOutcome.authorized => 'confirm-authorized',
     };
     final alertId = await _alertId(incident, property);
-    await guard(() => _net.send('/alerts/$action', 'POST', query: {'alertId': alertId}, body: {'note': null}),
+    await guard(() => _net.send('/alerts/$action', 'POST', query: {'alertId': alertId}, body: {'note': note}),
         overrides: const {403: 'You do not have permission to do this. Only an administrator can escalate.', 404: 'This incident is already closed.', 409: 'This incident is already closed.'});
+    return (await incidents(property)).firstWhere((i) => i.id == incident.id, orElse: () => incident);
+  }
+
+  @override
+  Future<Incident> acknowledge(Incident incident, Property property, {String? note}) async {
+    final alertId = await _alertId(incident, property);
+    // No override for 409: it usually means someone else took it first, and the server's own words say so.
+    await guard(() => _net.send('/alerts/acknowledge', 'POST', query: {'alertId': alertId}, body: {'note': note}));
     return (await incidents(property)).firstWhere((i) => i.id == incident.id, orElse: () => incident);
   }
 
@@ -71,7 +80,8 @@ class ApiIncidentRepository implements IncidentRepository {
   static IncidentStage _stage(String status) => switch (status) {
         'FalseAlarm' => IncidentStage.falseAlarm,
         'Escalated' => IncidentStage.escalated,
-        'Closed' || 'ConfirmedAuthorized' => IncidentStage.resolved,
+        'Closed' => IncidentStage.resolved,
+        'ConfirmedAuthorized' => IncidentStage.confirmedAuthorized,
         _ => IncidentStage.detected, // New, Acknowledged
       };
 
@@ -123,6 +133,8 @@ class ApiIncidentRepository implements IncidentRepository {
       closedAt: stage.isActive || last == null ? null : parseTime(last['atUtc'] as String),
       closedBy: stage.isActive ? null : last?['byName'] as String?,
       events: events,
+      acknowledgedBy: actions.where((x) => (x['action'] as String).toLowerCase() == 'acknowledge').firstOrNull?['byName'] as String?,
+      recognizedPerson: a['recognizedPerson'] == null ? null : '${a['recognizedPerson']['name']} (${a['recognizedPerson']['category']})',
     );
   }
 }

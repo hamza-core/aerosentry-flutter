@@ -58,20 +58,24 @@ class WallCell {
   WallCell copy() => WallCell(id: id, label: label, lengthMeters: lengthMeters, corners: [...corners], route: [...route]);
 }
 
-// The wall annotation: where the wall is on the camera picture. Two points on its TOP edge and two on its BOTTOM
-// edge, each edge left to right, drawn by the administrator. The intrusion model works from exactly these lines.
+// The wall annotation: where the wall is on the camera picture. A line through 2 to 100 points along its TOP edge and
+// one along its BOTTOM edge. The intrusion model works from exactly these lines.
 class WallAnnotation {
   const WallAnnotation({this.top = const [], this.bottom = const [], this.frameWidth = 0, this.frameHeight = 0});
+  static const minEdgePoints = 2;
+  static const maxEdgePoints = 100; // the server's limits
+  static bool isValidEdge(List<NormalizedPoint> edge) => edge.length >= minEdgePoints && edge.length <= maxEdgePoints;
+
   final List<NormalizedPoint> top;
   final List<NormalizedPoint> bottom;
   final int frameWidth; // size in pixels of the picture it was drawn on
   final int frameHeight;
 
-  bool get isComplete => top.length == 2 && bottom.length == 2 && frameWidth > 0 && frameHeight > 0;
+  bool get isComplete => isValidEdge(top) && isValidEdge(bottom) && frameWidth > 0 && frameHeight > 0;
 }
 
 class Wall {
-  Wall({required this.id, required this.name, this.cameraId, List<WallCell>? cells, this.laserGridId, this.annotation, this.detectionEnabled = false})
+  Wall({required this.id, required this.name, this.cameraId, List<WallCell>? cells, this.laserGridId, this.annotation, this.detectionEnabled = false, this.cameraSquare})
       : cells = cells ?? [];
 
   String id;
@@ -81,15 +85,19 @@ class Wall {
   String? laserGridId;
   WallAnnotation? annotation;
   bool detectionEnabled; // the wall is being watched
+  GridSquare? cameraSquare; // where this wall's camera stands on the laser grid
 
   double get totalLength => cells.fold(0, (sum, c) => sum + c.lengthMeters);
   bool get isAnnotated => annotation?.isComplete ?? false;
   bool get isMarked => cells.isNotEmpty && cells.every((c) => c.isMarked);
-  bool get isMapped => laserGridId != null && cells.isNotEmpty && cells.every((c) => c.isLinked);
+  // Every cell has a laser route.
+  bool get areCellsLinked => laserGridId != null && cells.isNotEmpty && cells.every((c) => c.isLinked);
+  // The same rule as the web app and the server: all cells linked AND the camera's position set.
+  bool get isMapped => areCellsLinked && cameraSquare != null;
 
   Wall copy() => Wall(
       id: id, name: name, cameraId: cameraId, cells: [for (final c in cells) c.copy()], laserGridId: laserGridId,
-      annotation: annotation, detectionEnabled: detectionEnabled);
+      annotation: annotation, detectionEnabled: detectionEnabled, cameraSquare: cameraSquare);
 
   // Where a cell starts and ends along the wall, in metres: "0-10 m"
   String rangeText(WallCell cell) {
@@ -105,7 +113,8 @@ class Wall {
     if (cells.isEmpty) return 'No cells';
     if (!isMarked) return 'Not marked';
     if (laserGridId == null) return 'No grid';
-    return isMapped ? 'Mapped' : 'Unlinked';
+    if (!areCellsLinked) return 'Unlinked';
+    return isMapped ? 'Mapped' : 'No camera position';
   }
 }
 
@@ -124,12 +133,21 @@ class LaserGrid {
 // 10.0 -> "10", 3.5 -> "3.5"
 String meters(double v) => v == v.roundToDouble() ? '${v.toInt()}' : v.toStringAsFixed(1);
 
+// The server's answer to "is this wall ready?"
+class WallCheck {
+  const WallCheck({required this.isReady, required this.problems});
+  final bool isReady;
+  final List<String> problems;
+}
+
 abstract class PerimeterRepository {
+  Future<WallCheck> validate(Wall wall, Property property);
+  Future<void> deleteGrid(LaserGrid grid, Property property);
   Future<List<Wall>> walls(Property property);
   Future<List<LaserGrid>> grids(Property property);
   Future<Wall> saveWall(Wall wall, Property property); // empty id = new wall
   Future<void> deleteWall(Wall wall, Property property);
-  Future<LaserGrid> saveGrid(LaserGrid grid, Property property);
+  Future<LaserGrid> saveGrid(LaserGrid grid, Property property); // empty id = new grid
 }
 
 class PerimeterService {
@@ -146,7 +164,7 @@ class PerimeterService {
     if (name.isEmpty) throw const AppException('Enter a wall name.');
     if (cameraId == null) throw const AppException('Choose a camera for this wall.');
     if (annotation == null || !annotation.isComplete) {
-      throw const AppException('Mark the wall on the camera picture first: two points on its top edge and two on its bottom edge.');
+      throw const AppException('Mark the wall on the camera picture first: at least two points on its top edge and two on its bottom edge.');
     }
     final existing = await _repository.walls(property);
     if (existing.any((w) => w.name.toLowerCase() == name.toLowerCase())) {
@@ -168,7 +186,7 @@ class PerimeterService {
   // Draws the wall again on a camera picture (replaces the old annotation).
   Future<Wall> saveAnnotation(WallAnnotation annotation, Wall wall, Property property) {
     if (!annotation.isComplete) {
-      throw const AppException('Mark the wall on the camera picture first: two points on its top edge and two on its bottom edge.');
+      throw const AppException('Mark the wall on the camera picture first: at least two points on its top edge and two on its bottom edge.');
     }
     return _repository.saveWall(wall.copy()..annotation = annotation, property);
   }
@@ -187,20 +205,32 @@ class PerimeterService {
 
   // ---- laser grids
 
-  Future<LaserGrid> createGrid(String name, String columns, String rows, String squareSize, Property property) async {
+  Future<LaserGrid> createGrid(String name, String columns, String rows, String squareSize, Property property) =>
+      _saveGrid('', name, columns, rows, squareSize, property);
+
+  // The server refuses a smaller grid that would leave a linked square or a camera position outside it.
+  Future<LaserGrid> updateGrid(LaserGrid grid, String name, String columns, String rows, String squareSize, Property property) =>
+      _saveGrid(grid.id, name, columns, rows, squareSize, property);
+
+  // The server refuses to delete a grid that a wall uses.
+  Future<void> deleteGrid(LaserGrid grid, Property property) => _repository.deleteGrid(grid, property);
+
+  Future<WallCheck> check(Wall wall, Property property) => _repository.validate(wall, property);
+
+  Future<LaserGrid> _saveGrid(String id, String name, String columns, String rows, String squareSize, Property property) async {
     name = name.trim();
     if (name.isEmpty) throw const AppException('Enter a name for the laser grid.');
     final c = int.tryParse(columns.trim());
     final r = int.tryParse(rows.trim());
     final size = double.tryParse(squareSize.trim().replaceAll(',', '.'));
-    if (c == null || c < 1 || c > 30 || r == null || r < 1 || r > 30 || size == null || size <= 0) {
-      throw const AppException('Columns and rows must be from 1 to 30, and the square size greater than 0.');
+    if (c == null || c < 1 || c > 50 || r == null || r < 1 || r > 50 || size == null || size < 0.1 || size > 100) {
+      throw const AppException('Columns and rows must be from 1 to 50, and the square size from 0.1 to 100 metres.');
     }
     final existing = await _repository.grids(property);
-    if (existing.any((g) => g.name.toLowerCase() == name.toLowerCase())) {
+    if (existing.any((g) => g.id != id && g.name.toLowerCase() == name.toLowerCase())) {
       throw const AppException('A laser grid with this name already exists.');
     }
-    return _repository.saveGrid(LaserGrid(id: '', name: name, columns: c, rows: r, squareSize: size), property);
+    return _repository.saveGrid(LaserGrid(id: id, name: name, columns: c, rows: r, squareSize: size), property);
   }
 
   Future<Wall> assignGrid(String gridId, Wall wall, Property property) {
@@ -210,9 +240,16 @@ class PerimeterService {
       for (final c in updated.cells) {
         c.route = [];
       }
+      updated.cameraSquare = null;
     }
     updated.laserGridId = gridId;
     return _repository.saveWall(updated, property);
+  }
+
+  // Where the camera stands, as a square of the wall's laser grid.
+  Future<Wall> setCameraSquare(GridSquare square, Wall wall, Property property) {
+    if (wall.laserGridId == null) throw const AppException('Choose a laser grid for this wall first.');
+    return _repository.saveWall(wall.copy()..cameraSquare = square, property);
   }
 
   // ---- links

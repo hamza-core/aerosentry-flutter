@@ -38,6 +38,30 @@ class ApiCameraRepository implements CameraRepository {
     return _camera(json).copyWith(password: camera.password, appName: camera.appName);
   }
 
+  // The server REPLACES the whole camera on update. So first read what it has now: a saved password must not be erased
+  // by an empty box, and a switched-off camera must not be switched on again.
+  @override
+  Future<Camera> update(Camera camera, Property property) async {
+    final list = await guard(() => _net.get('/cameras/list', query: {'propertyId': property.id})) as List;
+    final current = list.cast<Map<String, dynamic>>().where((c) => c['id'] == camera.id).firstOrNull;
+    if (current == null) throw const AppException('This camera no longer exists.');
+    if (current['hasPassword'] == true && camera.password.isEmpty && camera.username.isNotEmpty) {
+      throw const AppException('This camera has a saved password. Type it again to keep it (the server never sends it back). To remove it, clear the username too.');
+    }
+    final json = await guard(
+      () => _net.send('/cameras/update', 'PUT', query: {'propertyId': property.id, 'cameraId': camera.id},
+          body: {..._input(camera), 'isActive': current['isActive']}),
+      conflict: 'A camera with this name already exists. Choose a different name.',
+    ) as Map<String, dynamic>;
+    return _camera(json);
+  }
+
+  @override
+  Future<void> delete(Camera camera, Property property) => guard(
+        () => _net.delete('/cameras/delete', query: {'propertyId': property.id, 'cameraId': camera.id}),
+        conflict: 'A wall uses this camera. Delete that wall first, then delete the camera.',
+      );
+
   static String _sourceType(CameraSource s) => switch (s) {
         CameraSource.mobileApp => 'MobileApp',
         CameraSource.onvif => 'Onvif',

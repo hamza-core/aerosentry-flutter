@@ -1,4 +1,5 @@
 import '../data/api_auth_repository.dart';
+import 'auth/splash_and_welcome.dart' show WelcomeKind;
 import '../data/api_camera_repository.dart';
 import '../data/api_guard_repository.dart';
 import '../data/api_incident_repository.dart';
@@ -64,15 +65,18 @@ class Session {
   static AppUser? user;
   static Property? property;
   static String? notice; // shown on the sign-in screen, for example "Your session ended"
+  static WelcomeKind? welcome; // the success screen that is waiting to be shown
 
   static Future<void> signIn(String email, String password, UserRole role) async {
     final signedIn = await container.auth.signIn(email, password, role);
     await _start(signedIn);
+    welcome = WelcomeKind.loginSuccessful;
   }
 
   static Future<void> createAccount(String name, String email, String password, String confirm) async {
     final created = await container.auth.createAccount(name, email, password, confirm);
     await _start(created);
+    welcome = WelcomeKind.accountCreated;
   }
 
   // Look up the property before showing any screen after sign in.
@@ -95,6 +99,7 @@ class Session {
     await container.auth.signOut(); // removes the login token
     user = null;
     property = null;
+    welcome = null;
     Session.notice = notice;
   }
 }

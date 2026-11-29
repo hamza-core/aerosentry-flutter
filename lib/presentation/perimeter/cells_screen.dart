@@ -7,7 +7,9 @@ import '../../core/widgets.dart';
 import '../../domain/camera.dart';
 import '../../domain/perimeter.dart';
 import '../session.dart';
+import 'grid_screens.dart';
 import 'picture_canvas.dart';
+import 'wall_picture.dart';
 
 // Marking the wall cells: add a cell, tap its four corners on the picture, set its length.
 // Corners are tapped in this order: top left, bottom left, top right, bottom right. Drag a corner to refine it.
@@ -109,8 +111,16 @@ class _CellsScreenState extends State<CellsScreen> {
     if (len != null) len.lengthMeters = double.tryParse(_length.text.replaceAll(',', '.')) ?? len.lengthMeters;
     setState(() { _saving = true; _error = null; });
     try {
-      await Session.container.perimeter.saveCells(_cells, _wall!, Session.property!);
-      if (mounted) Navigator.pop(context);
+      final saved = await Session.container.perimeter.saveCells(_cells, _wall!, Session.property!);
+      if (!mounted) return;
+      // "Edit Cells" comes back here; "Done" and the next step leave the editor too.
+      final editAgain = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => CellsSummaryScreen(wall: saved)));
+      if (!mounted) return;
+      if (editAgain == true) {
+        await _load();
+      } else {
+        Navigator.pop(context);
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -192,6 +202,58 @@ class _CellsScreenState extends State<CellsScreen> {
           SecondaryButton(title: 'Add Cell', onPressed: _addCell),
           ErrorText(_error),
           PrimaryButton(title: 'Save Cells', loading: _saving, onPressed: _cells.isEmpty ? null : _save),
+        ]),
+      ),
+    );
+  }
+}
+
+// Shown after saving: the calibrated wall.
+class CellsSummaryScreen extends StatefulWidget {
+  const CellsSummaryScreen({super.key, required this.wall});
+  final Wall wall;
+
+  @override
+  State<CellsSummaryScreen> createState() => _CellsSummaryScreenState();
+}
+
+class _CellsSummaryScreenState extends State<CellsSummaryScreen> {
+  Camera? _camera;
+
+  @override
+  void initState() {
+    super.initState();
+    Session.container.cameras.cameras(Session.property!).then((all) {
+      if (mounted) setState(() => _camera = all.where((c) => c.id == widget.wall.cameraId).firstOrNull);
+    }).catchError((Object _) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wall = widget.wall;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Wall Cells'), automaticallyImplyLeading: false, actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Done')),
+      ]),
+      body: SafeArea(
+        child: ScreenBody(children: [
+          WallPicture(wall: wall, camera: _camera, chip: 'Calibrated boundary'),
+          SectionHeader(wall.name),
+          FormCard(children: [
+            ValueRow(title: 'Camera', value: _camera?.name ?? 'Not assigned', chevron: false),
+            for (final c in wall.cells) ValueRow(title: c.label, value: '${wall.rangeText(c)} · ${meters(c.lengthMeters)} m', chevron: false),
+          ]),
+          FootnoteText('${wall.cells.length} marked ${wall.cells.length == 1 ? 'cell' : 'cells'} covering ${meters(wall.totalLength)} m.'),
+          PrimaryButton(
+            title: 'Next: Add Laser Grid',
+            onPressed: () async {
+              final grids = await Session.container.perimeter.grids(Session.property!);
+              if (!context.mounted) return;
+              await Navigator.push<void>(context, MaterialPageRoute(builder: (_) => AddGridScreen(suggestedName: 'Laser Grid ${grids.length + 1}', assignToWallId: wall.id)));
+              if (context.mounted) Navigator.pop(context, false);
+            },
+          ),
+          SecondaryButton(title: 'Edit Cells', onPressed: () => Navigator.pop(context, true)),
         ]),
       ),
     );

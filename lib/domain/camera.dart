@@ -95,6 +95,8 @@ abstract class CameraRepository {
   Future<List<Camera>> cameras(Property property);
   Future<StreamTestResult> testStream(Camera camera);
   Future<Camera> save(Camera camera, Property property);
+  Future<Camera> update(Camera camera, Property property);
+  Future<void> delete(Camera camera, Property property);
   Future<CameraSnapshot> snapshot(Camera camera, Property property);
 }
 
@@ -118,6 +120,42 @@ class CameraService {
 
   Future<StreamTestResult> testStream(Camera camera) => _repository.testStream(camera);
   Future<Camera> save(Camera camera, Property property) => _repository.save(camera, property);
+
+  // The edit form, filled in with what the camera has now. The password is never filled in.
+  CameraForm formFor(Camera camera) {
+    final form = CameraForm()
+      ..source = camera.source
+      ..name = camera.name
+      ..ipAddress = camera.host
+      ..port = '${camera.port}'
+      ..username = camera.username;
+    if (camera.source == CameraSource.mobileApp) {
+      final uri = Uri.tryParse(camera.streamUrl);
+      if (uri != null) form.streamPath = uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path;
+    } else if (camera.source == CameraSource.rtsp) {
+      form.rtspUrl = camera.streamUrl;
+    }
+    return form;
+  }
+
+  // Saves the changes to an existing camera. The kind of camera (phone, ONVIF, RTSP) stays the same. A saved password
+  // is never sent to the app, so ONVIF (which needs one) must have it typed again; the repository checks the others.
+  Future<Camera> update(Camera original, CameraForm form, Property property) async {
+    final name = form.name.trim();
+    if (name.isEmpty) throw const AppException('Enter a camera name.');
+    final made = _makeCamera(form, name);
+    final changed = Camera(
+      id: original.id, name: made.name, source: made.source, host: made.host, port: made.port, streamUrl: made.streamUrl,
+      username: made.username, password: made.password,
+    );
+    final existing = await _repository.cameras(property);
+    if (existing.any((c) => c.id != original.id && c.name.toLowerCase() == name.toLowerCase())) {
+      throw const AppException('A camera with this name already exists. Choose a different name.');
+    }
+    return _repository.update(changed, property);
+  }
+
+  Future<void> delete(Camera camera, Property property) => _repository.delete(camera, property);
 
   // A still picture to draw the wall annotation on.
   Future<CameraSnapshot> snapshot(Camera camera, Property property) => _repository.snapshot(camera, property);

@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The app talks to the AeroSentry backend over the local network. -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- The front camera, for the liveness check when enrolling an authorized person. -->
+    <!-- The front camera, to capture a face when enrolling an authorized person. -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application

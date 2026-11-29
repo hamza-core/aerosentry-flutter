@@ -35,6 +35,23 @@ class ApiGuardRepository implements GuardRepository {
   @override
   Future<void> remove(String guardId) => guard(() => _net.delete('/guards/delete', query: {'guardId': guardId}));
 
+  @override
+  Future<List<GuardPropertyAccess>> propertyAccess(String guardId) => guard(() async {
+        final result = <GuardPropertyAccess>[];
+        for (final p in (await _net.get('/properties/list') as List).cast<Map<String, dynamic>>()) {
+          final assigned = await _net.get('/properties/list-guards', query: {'propertyId': p['id'] as String}) as List;
+          result.add(GuardPropertyAccess(
+              propertyId: p['id'] as String, name: p['name'] as String, isAllowed: assigned.any((g) => (g as Map)['id'] == guardId)));
+        }
+        return result;
+      });
+
+  @override
+  Future<void> setAccess(bool allowed, String propertyId, String guardId) => guard(() {
+        final query = {'propertyId': propertyId, 'guardId': guardId};
+        return allowed ? _net.command('/properties/assign-guard', 'PUT', query: query) : _net.delete('/properties/unassign-guard', query: query);
+      });
+
   static GuardAccount _account(Map<String, dynamic> j) => GuardAccount(
         id: j['id'] as String,
         name: j['fullName'] as String,

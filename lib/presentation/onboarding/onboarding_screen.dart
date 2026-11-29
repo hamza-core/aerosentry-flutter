@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../../main.dart' show RootGate;
-import '../auth/sign_in_screen.dart';
 import '../session.dart';
 import 'property_form_screen.dart';
 
@@ -30,7 +29,7 @@ class OnboardingScreen extends StatelessWidget {
       body: SafeArea(
         child: ScreenBody(children: [
           const SizedBox(height: 8),
-          const AppLogo(size: 84),
+          Icon(Icons.location_on, size: 80, color: context.accent),
           const Center(child: Text('Add your first property', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold))),
           Text(
             'Welcome, ${Session.user?.name ?? ''}. Aerosentry protects one property at a time. Register yours to continue.',
@@ -38,9 +37,9 @@ class OnboardingScreen extends StatelessWidget {
             style: TextStyle(fontSize: 15, color: context.colors.secondaryText),
           ),
           FormCard(children: [
-            _info(context, Icons.place_outlined, 'Name and locate it', 'Give the site a name and its address.'),
-            _info(context, Icons.videocam_outlined, 'Set up its protection', 'Add cameras, mark the walls and the laser grid.'),
-            _info(context, Icons.list_alt, 'Add more any time', 'You can register more properties later.'),
+            _info(context, Icons.place_outlined, 'Name and locate it', 'Give the site a name, address and map coordinates.'),
+            _info(context, Icons.videocam_outlined, 'Set up its protection', 'Add cameras, wall cells, laser grids and drones for this site.'),
+            _info(context, Icons.list_alt, 'Add more any time', 'Manage other sites, like branches, and switch between them in Settings.'),
           ]),
           PrimaryButton(
             title: 'Add Property',

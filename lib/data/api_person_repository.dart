@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../domain/face_capture.dart';
 import '../domain/person.dart';
 import '../domain/property.dart';
 import 'api_errors.dart';
@@ -7,10 +8,9 @@ import 'network_layer.dart';
 
 // DATA - authorized people on the real server.
 //
-// Enrolling uploads the liveness VIDEO (10 to 20 s) to people/enroll-video. The SERVER does the vision work: it looks
-// at about 60 frames, picks the sharpest frame of each head pose (front, left, right, up, down), computes the face
-// embeddings and builds the face profile. If the video does not show the head turning both ways, or the face is too
-// small or unclear, the server says what to fix. Removing a person deletes their pictures and face data for good.
+// Enrolling uses the same two calls as the web and iOS apps: people/check-frame judges each live picture, and
+// people/enroll-captured takes the pictures that were chosen. Removing a person deletes their pictures and face data
+// for good.
 class ApiPersonRepository implements PersonRepository {
   final _net = NetworkLayer.instance;
 
@@ -21,7 +21,19 @@ class ApiPersonRepository implements PersonRepository {
   }
 
   @override
-  Future<AuthorizedPerson> enroll(AuthorizedPerson person, Uint8List video, Property property) async {
+  Future<FaceCheck> checkFace(Uint8List jpeg, Property property) async {
+    final json = await guard(() => _net.upload('/people/check-frame',
+        query: {'propertyId': property.id}, fields: const {}, files: [UploadFile('image', 'frame.jpg', 'image/jpeg', jpeg)])) as Map<String, dynamic>;
+    return FaceCheck(
+      ok: json['ok'] as bool,
+      message: (json['message'] as String?) ?? '',
+      box: (json['box'] as List?)?.map((v) => (v as num).toDouble()).toList(),
+      sharpness: (json['sharpness'] as num?)?.toDouble() ?? 0,
+    );
+  }
+
+  @override
+  Future<AuthorizedPerson> enroll(AuthorizedPerson person, List<Uint8List> faces, Property property) async {
     final fields = {
       'name': person.name,
       'category': person.category.title,
@@ -29,8 +41,9 @@ class ApiPersonRepository implements PersonRepository {
       if (person.note.isNotEmpty) 'note': person.note,
       if (_day(person.validUntil) != null) 'validUntil': _day(person.validUntil)!,
     };
-    final json = await guard(() => _net.upload('/people/enroll-video',
-        query: {'propertyId': property.id}, fields: fields, files: [UploadFile('video', 'liveness.mp4', 'video/mp4', video)])) as Map<String, dynamic>;
+    final json = await guard(() => _net.upload('/people/enroll-captured', query: {'propertyId': property.id}, fields: fields, files: [
+          for (var i = 0; i < faces.length; i++) UploadFile('frames', 'frame${(i + 1).toString().padLeft(2, '0')}.jpg', 'image/jpeg', faces[i]),
+        ])) as Map<String, dynamic>;
     return _person(json);
   }
 
@@ -84,7 +97,7 @@ class ApiPersonRepository implements PersonRepository {
         id: j['id'] as String,
         name: j['name'] as String,
         phone: (j['phone'] as String?) ?? '',
-        category: PersonCategory.values.firstWhere((c) => c.title == j['category'], orElse: () => PersonCategory.resident),
+        category: PersonCategory.values.firstWhere((c) => c.title == j['category'], orElse: () => PersonCategory.other),
         validUntil: _endOfDay(j['validUntil'] as String?),
         note: (j['note'] as String?) ?? '',
         enrolledAt: DateTime.tryParse((j['enrolledAtUtc'] as String).replaceFirstMapped(RegExp(r'\.(\d{1,6})\d*'), (m) => '.${m[1]}'))?.toLocal() ?? DateTime.now(),
