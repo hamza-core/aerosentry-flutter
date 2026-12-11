@@ -6,8 +6,9 @@ import '../../domain/alert_watcher.dart';
 import '../../domain/incident.dart';
 import 'incidents_screen.dart';
 
-// PRESENTATION - how a new alert gets your attention while the app is open: a pop-up on top of every screen, the siren
-// and vibration. It does nothing when the app is closed or in the background (that would need Google's push service on
+// PRESENTATION - how new alerts get your attention while the app is open: pop-ups on top of every screen, the siren
+// and vibration. EVERY waiting alert has its own pop-up. Opening or closing one silences the siren and keeps the others;
+// a newer alert starts it again. It does nothing when the app is closed or in the background (that would need Google's push service on
 // the internet, and this system works without internet).
 
 // The alarm of one signed-in main screen: it is told every new incident list.
@@ -23,8 +24,9 @@ class IncidentAlarm extends ChangeNotifier {
 
   final AlertWatcher _watcher = AlertWatcher();
   List<String> _ringing = []; // new alerts nobody has looked at yet, newest first
-  Incident? shown;
-  int get more => _ringing.length - 1;
+  List<Incident> waiting = []; // one pop-up each, newest first
+  Incident? get shown => waiting.isEmpty ? null : waiting.first; // the newest one
+  int get more => waiting.isEmpty ? 0 : waiting.length - 1;
   bool _closed = false;
 
   void update(List<Incident> incidents) {
@@ -38,8 +40,8 @@ class IncidentAlarm extends ChangeNotifier {
       return i != null && i.isActive && i.acknowledgedBy == null;
     }).toList();
     if (_ringing.join() == before) return;
-    shown = _ringing.isEmpty ? null : byId[_ringing.first];
-    if (shown == null) {
+    waiting = [for (final id in _ringing) byId[id]!];
+    if (waiting.isEmpty) {
       sound.stop();
     } else if (fresh.isNotEmpty) {
       sound.start();
@@ -47,19 +49,26 @@ class IncidentAlarm extends ChangeNotifier {
     notifyListeners();
   }
 
-  void dismiss() {
-    if (_ringing.isEmpty && shown == null) return;
-    _ringing = [];
-    shown = null;
+  // Removes ONE pop-up and silences the siren. The others stay. The alert itself is not changed.
+  void dismiss(String id) {
+    if (!_ringing.contains(id)) return;
+    _ringing.remove(id);
+    waiting = waiting.where((i) => i.id != id).toList();
     sound.stop();
     notifyListeners();
   }
 
-  // The pop-up was tapped: leave whatever screen is on top and show that incident.
-  void open() {
-    final incident = shown;
-    if (incident == null) return;
-    dismiss();
+  void dismissAll() {
+    if (_ringing.isEmpty) return;
+    _ringing = [];
+    waiting = [];
+    sound.stop();
+    notifyListeners();
+  }
+
+  // A pop-up was tapped: leave whatever screen is on top and show that incident.
+  void open(Incident incident) {
+    dismiss(incident.id);
     final nav = navigator.currentState;
     if (nav == null) return;
     nav.popUntil((r) => r.isFirst);
@@ -92,63 +101,108 @@ class AlarmOverlay extends StatelessWidget {
                 ? const SizedBox.shrink()
                 : ListenableBuilder(
                     listenable: alarm,
-                    builder: (context, _) => alarm.shown == null ? const SizedBox.shrink() : AlertBanner(alarm: alarm),
+                    builder: (context, _) => alarm.waiting.isEmpty ? const SizedBox.shrink() : AlertBannerList(alarm: alarm),
                   ),
           ),
         ),
       ]);
 }
 
-class AlertBanner extends StatelessWidget {
-  const AlertBanner({super.key, required this.alarm});
+// All the waiting pop-ups, one under the other. A long list scrolls and leaves the rest of the screen usable.
+class AlertBannerList extends StatelessWidget {
+  const AlertBannerList({super.key, required this.alarm});
   final IncidentAlarm alarm;
 
   @override
   Widget build(BuildContext context) {
-    final i = alarm.shown!;
-    const white = TextStyle(color: Colors.white);
+    final count = alarm.waiting.length;
     return SafeArea(
       bottom: false,
       child: Padding(
         padding: const EdgeInsets.all(8),
         child: Semantics(
           liveRegion: true,
-          child: Material(
+          child: Column(
             key: const Key('alarm-banner'),
-            color: context.colors.danger,
-            borderRadius: BorderRadius.circular(14),
-            elevation: 8,
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(
-                child: InkWell(
-                  key: const Key('alarm-open'),
-                  onTap: alarm.open,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (count > 1)
+                Material(
+                  color: const Color(0xFF7F1D1D),
+                  borderRadius: BorderRadius.circular(12),
+                  elevation: 8,
                   child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 30),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('Intruder alert', style: white.copyWith(fontSize: 17, fontWeight: FontWeight.bold)),
-                          Text('${i.wallName} · cell ${i.cellLabel} · ${i.confidence}%', style: white.copyWith(fontSize: 14)),
-                          Text('${i.id}${alarm.more > 0 ? ' and ${alarm.more} more' : ''} · Tap to open', style: white.copyWith(fontSize: 12.5)),
-                        ]),
-                      ),
+                    padding: const EdgeInsets.only(left: 14, right: 4),
+                    child: Row(children: [
+                      Expanded(child: Text('$count intruder alerts', style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold))),
+                      TextButton(key: const Key('alarm-close-all'), onPressed: alarm.dismissAll, child: const Text('Close all', style: TextStyle(color: Colors.white))),
                     ]),
                   ),
                 ),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.55),
+                child: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    for (final incident in alarm.waiting)
+                      Padding(
+                        key: ValueKey('alarm-card-${incident.id}'),
+                        padding: const EdgeInsets.only(top: 8),
+                        child: AlertBanner(alarm: alarm, incident: incident),
+                      ),
+                  ]),
+                ),
               ),
-              // no tooltip: the pop-up lives above the navigator, where a tooltip has nowhere to be drawn
-              Semantics(
-                label: 'Dismiss and silence',
-                button: true,
-                child: IconButton(key: const Key('alarm-dismiss'), onPressed: alarm.dismiss, icon: const Icon(Icons.close, color: Colors.white)),
-              ),
-            ]),
+            ],
           ),
         ),
       ),
+    );
+  }
+}
+
+// One pop-up.
+class AlertBanner extends StatelessWidget {
+  const AlertBanner({super.key, required this.alarm, required this.incident});
+  final IncidentAlarm alarm;
+  final Incident incident;
+
+  @override
+  Widget build(BuildContext context) {
+    final i = incident;
+    const white = TextStyle(color: Colors.white);
+    final time = TimeOfDay.fromDateTime(i.startedAt.toLocal()).format(context);
+    return Material(
+      color: context.colors.danger,
+      borderRadius: BorderRadius.circular(14),
+      elevation: 8,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: InkWell(
+            key: const Key('alarm-open'),
+            onTap: () => alarm.open(i),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 30),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Intruder alert', style: white.copyWith(fontSize: 17, fontWeight: FontWeight.bold)),
+                    Text('${i.wallName} · cell ${i.cellLabel} · ${i.confidence}%', style: white.copyWith(fontSize: 14)),
+                    Text('${i.id} · ${i.cameraName} · $time · Tap to open', style: white.copyWith(fontSize: 12.5)),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        // no tooltip: the pop-up lives above the navigator, where a tooltip has nowhere to be drawn
+        Semantics(
+          label: 'Close the pop-up of ${i.id}',
+          button: true,
+          child: IconButton(key: const Key('alarm-dismiss'), onPressed: () => alarm.dismiss(i.id), icon: const Icon(Icons.close, color: Colors.white)),
+        ),
+      ]),
     );
   }
 }

@@ -1,11 +1,15 @@
-import 'dart:io';
-
-// Where the backend is.
+// Where the backend is. By default: this Mac, port 5078.
 //
 // iOS simulator: it shares the Mac's network, so the Mac is 127.0.0.1.
-// Android emulator: the Mac is reachable as 10.0.2.2 (the emulator's own "localhost" is the phone itself).
-// Real phone: use the Mac's address on the same Wi-Fi, and start the backend on 0.0.0.0:
-//   flutter run --dart-define=API_BASE=http://192.168.0.20:5078
+// Samsung phone on the USB cable: run  06-flutter-app/phone-usb.sh  once; it makes the phone's 127.0.0.1 the Mac's.
+// Another address (a phone on Wi-Fi, another computer): flutter run --dart-define=API_BASE=http://192.168.0.20:5078
 const String _chosen = String.fromEnvironment('API_BASE');
-final String apiBase = _chosen.isNotEmpty ? _chosen : (Platform.isAndroid ? 'http://10.0.2.2:5078' : 'http://127.0.0.1:5078');
+String _defaultBase() {
+  if (_chosen.isNotEmpty) {
+    return _chosen;
+  }
+  return 'http://127.0.0.1:5078';
+}
+
+final String apiBase = _defaultBase();
 const String apiPrefix = '/api/v1';

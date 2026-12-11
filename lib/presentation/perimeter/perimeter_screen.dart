@@ -6,6 +6,7 @@ import '../../domain/camera.dart';
 import '../../domain/perimeter.dart';
 import '../settings/response_screen.dart';
 import 'grid_screens.dart';
+import 'laser_live_screen.dart';
 import 'wall_screens.dart';
 
 // The Perimeter tab (admins): walls, laser grids and the automatic response.
@@ -62,6 +63,10 @@ class PerimeterScreen extends StatelessWidget {
               ),
           ]),
         const FootnoteText('A laser grid can serve one or several walls. Tap a grid to edit or delete it.'),
+        if (grids.isNotEmpty)
+          FormCard(children: [
+            ValueRow(key: const Key('perimeter-laser-live'), title: 'Laser grid · live', icon: Icons.grid_on, onTap: () => _push(context, LaserLiveScreen(grids: grids))),
+          ]),
         const SectionHeader('Response'),
         FormCard(children: [
           ValueRow(

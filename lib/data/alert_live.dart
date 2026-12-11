@@ -23,6 +23,13 @@ class AlertLive {
   final StreamController<void> _changes = StreamController<void>.broadcast();
   Stream<void> get changes => _changes.stream;
 
+  // The laser grid and the drones are pushed on the same channel. These carry the message itself (the JSON object):
+  // "LaserState" = which beams are cut now, "DroneStatusChanged" = where a drone is now.
+  final StreamController<Map<String, dynamic>> _laserStates = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get laserStates => _laserStates.stream;
+  final StreamController<Map<String, dynamic>> _droneStatuses = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get droneStatuses => _droneStatuses.stream;
+
   bool _running = false;
   int _generation = 0;
   WebSocket? _socket;
@@ -113,6 +120,13 @@ class AlertLive {
             case 1:
               final target = object['target'];
               if (target == 'AlertRaised' || target == 'AlertUpdated') _changes.add(null);
+              // the message's one argument is the JSON object the server sent
+              final arguments = object['arguments'] as List?;
+              final payload = arguments != null && arguments.isNotEmpty ? arguments.first : null;
+              if (payload is Map<String, dynamic>) {
+                if (target == 'LaserState') _laserStates.add(payload);
+                if (target == 'DroneStatusChanged') _droneStatuses.add(payload);
+              }
             case 7:
               throw const HttpException('closed by server'); // the caller reconnects; negotiate answers 401 if suspended
           }

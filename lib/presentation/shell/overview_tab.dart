@@ -9,6 +9,7 @@ import '../../domain/setup.dart';
 import '../cameras/add_camera_screen.dart';
 import '../cameras/camera_tile.dart';
 import '../perimeter/grid_screens.dart';
+import '../perimeter/laser_live_screen.dart';
 import '../perimeter/wall_screens.dart';
 import '../session.dart';
 import '../settings/response_screen.dart';
@@ -85,6 +86,7 @@ class OverviewTab extends StatelessWidget {
           const Center(child: Padding(padding: EdgeInsets.all(30), child: CircularProgressIndicator()))
         else if (status.isComplete) ...[
           ..._liveCameras(context),
+          ..._laserGrid(context),
           ..._protectedWalls(context, isAdmin),
           if (isAdmin) ..._checklist(context),
           ..._systemConfiguration(context),
@@ -96,6 +98,7 @@ class OverviewTab extends StatelessWidget {
                 title: 'System not configured',
                 message: 'This property is not fully set up, so Aerosentry cannot monitor it yet. A security administrator needs to finish the camera, wall, laser grid, mapping and automatic-response setup.'),
           ..._liveCameras(context),
+          ..._laserGrid(context),
         ],
       ]),
     );
@@ -164,6 +167,23 @@ class OverviewTab extends StatelessWidget {
         ]),
       ),
       if (cameras.length > 5) FootnoteText('${cameras.length - 5} more cameras are in the Cameras tab.'),
+    ];
+  }
+
+  // The live laser grid: which beams are cut now, where someone is and where the drone flies.
+  List<Widget> _laserGrid(BuildContext context) {
+    if (grids.isEmpty) return const [];
+    return [
+      const SectionHeader('Laser grid'),
+      FormCard(children: [
+        ValueRow(
+          key: const Key('open-laser-live'),
+          title: 'Laser grid · live',
+          value: grids.length == 1 ? grids.first.name : '${grids.length} grids',
+          icon: Icons.grid_on,
+          onTap: () => _push(context, LaserLiveScreen(grids: grids)),
+        ),
+      ]),
     ];
   }
 
